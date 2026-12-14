@@ -1,0 +1,174 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+/// Arcane Focus (free cut), per GDD 3.2: hold Q / left trigger to slow time to 5% and zoom the camera.
+/// Drag a line with the mouse (or right stick) and release to slice (left mouse / right trigger).
+/// Each slice costs Mana. Enemies the line passes through are cut: weak or stunned ones are killed,
+/// the rest take sliceDamage. Weak ones are cut apart for real by MeshSlicer.
+public class ArcaneFocus : MonoBehaviour
+{
+    public static bool Active { get; private set; }
+
+    [Header("Focus")]
+    public float timeScale = 0.05f;
+    public float maxMana = 100f;
+    public float manaCost = 5f;
+    [Tooltip("Mana per second outside Focus. Placeholder until Essence Drain exists.")] public float manaRegen = 5f;
+
+    [Header("Cut")]
+    [Tooltip("How close (screen pixels) the line must pass to an enemy's body to cut it.")] public float cutTolerance = 45f;
+    public float minCutLength = 30f;
+    [Range(0f, 1f)] public float weakHp = 0.3f;   // HP at or below this fraction counts as weak
+    public int sliceDamage = 10;
+    public float pieceForce = 3f;                 // how hard the cut pieces fly apart
+    public float stickSpeed = 900f;               // virtual cursor speed on the right stick (px/s)
+
+    [Header("Debug")]
+    public bool showDebug = true;
+
+    public float Mana { get; private set; }
+
+    Vector2 cursor, start, lastA, lastB;
+    bool dragging;
+    float flashUntil;
+
+    void Awake() { Mana = maxMana; }
+    void OnDisable() { Exit(); }
+
+    void Update()
+    {
+        var kb = Keyboard.current; var ms = Mouse.current; var gp = Gamepad.current;
+        bool held = (kb != null && kb.qKey.isPressed) || (gp != null && gp.leftTrigger.isPressed);
+
+        if (held && !Active && Mana > 0f) Enter();
+        if (Active && (!held || Mana <= 0f)) Exit();
+        if (!Active) { Mana = Mathf.Min(maxMana, Mana + manaRegen * Time.deltaTime); return; }
+
+        // virtual cursor (the real one is locked by the camera)
+        Vector2 d = (ms != null ? ms.delta.ReadValue() : Vector2.zero)
+                  + (gp != null ? gp.rightStick.ReadValue() * stickSpeed * Time.unscaledDeltaTime : Vector2.zero);
+        cursor = new Vector2(Mathf.Clamp(cursor.x + d.x, 0, Screen.width), Mathf.Clamp(cursor.y + d.y, 0, Screen.height));
+
+        bool down = (ms != null && ms.leftButton.wasPressedThisFrame) || (gp != null && gp.rightTrigger.wasPressedThisFrame);
+        bool up = (ms != null && ms.leftButton.wasReleasedThisFrame) || (gp != null && gp.rightTrigger.wasReleasedThisFrame);
+        if (down) { start = cursor; dragging = true; }
+        if (up && dragging)
+        {
+            dragging = false;
+            if (Vector2.Distance(start, cursor) >= minCutLength) Slice(start, cursor);
+            else Debug.Log("[Focus] cut too short, ignored", this);
+        }
+    }
+
+    void Enter()
+    {
+        Active = true; dragging = false;
+        cursor = new Vector2(Screen.width, Screen.height) * 0.5f;
+        Time.timeScale = timeScale;
+        Time.fixedDeltaTime = 0.02f * timeScale;
+        Debug.Log($"[Focus] ENTER  mana={Mana:F0}", this);
+    }
+
+    void Exit()
+    {
+        if (!Active) return;
+        Active = false; dragging = false;
+        Time.timeScale = 1f;
+        Time.fixedDeltaTime = 0.02f;
+        Debug.Log("[Focus] EXIT", this);
+    }
+
+    void Slice(Vector2 a, Vector2 b)
+    {
+        Mana -= Mathf.Min(manaCost, Mana);
+        lastA = a; lastB = b; flashUntil = Time.unscaledTime + 0.5f;
+
+        var cam = Camera.main;
+        if (!cam) return;
+        // 3D cut plane: through the camera and the two ends of the line drawn on screen
+        Vector3 o = cam.transform.position;
+        var plane = new Plane(o, o + cam.ScreenPointToRay(a).direction, o + cam.ScreenPointToRay(b).direction);
+        int cut = 0;
+        foreach (var e in FindObjectsByType<EnemyFollow>(FindObjectsSortMode.None))
+        {
+            if (!HitsBody(cam, e.transform.position, a, b)) continue;
+            cut++;
+            bool weak = e.IsStunned || e.HpRatio <= weakHp;
+            bool severed = weak && Sever(e, plane);
+            Debug.Log($"[Focus] cut '{e.name}' ({(severed ? "sliced apart" : "damaged")})", this);
+            if (!severed) e.TakeHit(sliceDamage);
+        }
+        Debug.Log($"[Focus] slice: {cut} enemies, mana={Mana:F0}", this);
+    }
+
+    /// Cuts every mesh of the enemy along the plane, spawns the pieces and removes the enemy.
+    /// False if the plane misses the enemy's body (the screen-line test is only approximate).
+    bool Sever(EnemyFollow e, Plane plane)
+    {
+        Vector3 an = new Vector3(Mathf.Abs(plane.normal.x), Mathf.Abs(plane.normal.y), Mathf.Abs(plane.normal.z));
+        bool crosses = false;
+        foreach (var r in e.GetComponentsInChildren<Renderer>())
+            if (Mathf.Abs(plane.GetDistanceToPoint(r.bounds.center)) <= Vector3.Dot(an, r.bounds.extents)) crosses = true;
+        if (!crosses) return false;
+
+        foreach (var mf in e.GetComponentsInChildren<MeshFilter>())
+            if (mf.TryGetComponent(out Renderer r))
+                MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
+
+        // skinned models: bake the current pose, then cut that. (BakeMesh with scale applied -> position/rotation only)
+        foreach (var sm in e.GetComponentsInChildren<SkinnedMeshRenderer>())
+        {
+            var baked = new Mesh(); sm.BakeMesh(baked, true);
+            var t = sm.transform;
+            MeshSlicer.Spawn(baked, Matrix4x4.TRS(t.position, t.rotation, Vector3.one), sm.sharedMaterial, plane, pieceForce);
+        }
+        e.Kill();
+        return true;
+    }
+
+    // The line cuts an enemy if it passes near its feet, chest or head on screen.
+    bool HitsBody(Camera cam, Vector3 pos, Vector2 a, Vector2 b)
+    {
+        foreach (float h in new[] { 0.1f, 0.9f, 1.7f })
+        {
+            Vector3 s = cam.WorldToScreenPoint(pos + Vector3.up * h);
+            if (s.z > 0 && DistToSegment(s, a, b) <= cutTolerance) return true;
+        }
+        return false;
+    }
+
+    static float DistToSegment(Vector2 p, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = b - a;
+        float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-4f));
+        return Vector2.Distance(p, a + ab * t);
+    }
+
+    // ---- debug / overlay ----
+    void OnGUI()
+    {
+        if (showDebug) GUI.Label(new Rect(10, Screen.height - 30, 300, 24), $"Mana {Mana:F0}/{maxMana:F0}   (Q = Arcane Focus)");
+        if (!Active) return;
+
+        var c = GUI.color;
+        GUI.color = new Color(0.45f, 0.1f, 0.8f, 0.18f); // purple tint
+        GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+        GUI.color = c;
+
+        if (dragging) Line(start, cursor, Color.white, 3f);
+        if (Time.unscaledTime < flashUntil) Line(lastA, lastB, new Color(1f, 0.3f, 1f), 5f);
+        Vector2 g = new Vector2(cursor.x, Screen.height - cursor.y);
+        GUI.DrawTexture(new Rect(g.x - 4, g.y - 4, 8, 8), Texture2D.whiteTexture);
+        GUI.Label(new Rect(Screen.width / 2 - 80, 20, 200, 24), "ARCANE FOCUS - drag & release to cut");
+    }
+
+    static void Line(Vector2 a, Vector2 b, Color col, float w)
+    {
+        Vector2 pa = new Vector2(a.x, Screen.height - a.y), pb = new Vector2(b.x, Screen.height - b.y);
+        var m = GUI.matrix; var c = GUI.color;
+        GUIUtility.RotateAroundPivot(Mathf.Atan2(pb.y - pa.y, pb.x - pa.x) * Mathf.Rad2Deg, pa);
+        GUI.color = col;
+        GUI.DrawTexture(new Rect(pa.x, pa.y - w / 2, (pb - pa).magnitude, w), Texture2D.whiteTexture);
+        GUI.matrix = m; GUI.color = c;
+    }
+}
