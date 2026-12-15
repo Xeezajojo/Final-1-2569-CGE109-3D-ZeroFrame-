@@ -57,7 +57,8 @@ public class PlayerMovement : MonoBehaviour
     float coyote, dodgeTimer, dodgeCd, attackCd, heavyTimer;
     int airJumpsLeft;
     Vector3 dodgeDir;
-    Vector2 rawInput;
+    Vector2 rawInput, smoothInput;
+    Vector3 heading;         // flat direction the body is moving/facing; turns smoothly
     LockOn lockOn;
 
     void Awake()
@@ -68,6 +69,7 @@ public class PlayerMovement : MonoBehaviour
         if (!GetComponent<ArcaneFocus>()) gameObject.AddComponent<ArcaneFocus>();
         if (!model && transform.childCount > 0) model = transform.GetChild(0);
         visual = model ? model : transform;
+        heading = Vector3.ProjectOnPlane(visual.forward, Vector3.up).normalized;
 
         // Collider must live on this object, not on the model.
         foreach (var c in GetComponentsInChildren<Collider>())
@@ -92,6 +94,8 @@ public class PlayerMovement : MonoBehaviour
         if (gp != null && gp.leftStick.ReadValue().sqrMagnitude > rawInput.sqrMagnitude)
             rawInput = gp.leftStick.ReadValue();
         rawInput = Vector2.ClampMagnitude(rawInput, 1f);
+        // keyboard keys are on/off; easing them stops the path from jerking on each key change
+        smoothInput = Vector2.MoveTowards(smoothInput, rawInput, 10f * Time.deltaTime);
 
         bool runHeld = (kb != null && kb.leftShiftKey.isPressed) || (gp != null && gp.leftShoulder.isPressed);
         bool jumpPressed = (kb != null && kb.spaceKey.wasPressedThisFrame) || (gp != null && gp.buttonSouth.wasPressedThisFrame);
@@ -101,7 +105,7 @@ public class PlayerMovement : MonoBehaviour
         Transform cam = Camera.main ? Camera.main.transform : null;
         Vector3 fwd = cam ? Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized : Vector3.forward;
         Vector3 right = cam ? Vector3.ProjectOnPlane(cam.right, Vector3.up).normalized : Vector3.right;
-        Vector3 wish = fwd * rawInput.y + right * rawInput.x;
+        Vector3 wish = fwd * smoothInput.y + right * smoothInput.x;
 
         bool grounded = cc.isGrounded;
         if (grounded) { coyote = coyoteTime; airJumpsLeft = maxAirJumps; if (vVel < 0) vVel = -2f; }
@@ -112,6 +116,7 @@ public class PlayerMovement : MonoBehaviour
         if (dodgePressed && dodgeCd <= 0f && dodgeTimer <= 0f)
         {
             dodgeDir = wish.sqrMagnitude > 0.01f ? wish.normalized : visual.forward;
+            heading = Vector3.ProjectOnPlane(dodgeDir, Vector3.up).normalized;
             dodgeTimer = dodgeTime;
             dodgeCd = dodgeTime + dodgeCooldown;
         }
@@ -126,9 +131,18 @@ public class PlayerMovement : MonoBehaviour
         {
             // --- horizontal ---
             float top = runHeld ? ninjaRunSpeed : walkSpeed;
-            Vector3 target = wish * top;
             float rate = (wish.sqrMagnitude > 0.01f ? acceleration : deceleration) * (grounded ? 1f : airControl);
-            hVel = Vector3.MoveTowards(hVel, target, rate * Time.deltaTime);
+            if (lockOn.Target || wish.sqrMagnitude < 0.01f)
+            {
+                hVel = Vector3.MoveTowards(hVel, wish * top, rate * Time.deltaTime);
+                if (lockOn.Target && hVel.sqrMagnitude > 0.01f) heading = hVel.normalized;
+            }
+            else
+            {
+                // curved turning: the heading bends toward the input at turnSpeed deg/s, so the path arcs before a corner
+                heading = Vector3.RotateTowards(heading, wish.normalized, turnSpeed * Mathf.Deg2Rad * Time.deltaTime, 0f);
+                hVel = heading * Mathf.MoveTowards(hVel.magnitude, top, rate * Time.deltaTime);
+            }
 
             // --- jump / gravity ---
             if (jumpPressed)
@@ -142,10 +156,9 @@ public class PlayerMovement : MonoBehaviour
         cc.Move((hVel + Vector3.up * vVel) * Time.deltaTime);
 
         // face movement direction; face the locked target only when not Ninja Running
-        Vector3 face = hVel; face.y = 0;
+        Vector3 face = heading;
         if (lockOn.Target && !runHeld) { face = lockOn.AimPoint - transform.position; face.y = 0; face.Normalize(); }
-        if (face.sqrMagnitude > 0.25f)
-            visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(face), turnSpeed * Time.deltaTime);
+        visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(face), turnSpeed * Time.deltaTime);
 
         // --- attack: light = left mouse / gamepad X, heavy = right mouse / gamepad Y ---
         attackCd -= Time.deltaTime;
@@ -186,11 +199,13 @@ public class PlayerMovement : MonoBehaviour
     void Strike(int damage, Vector3 size, float reach, string kind)
     {
         Vector3 center = transform.position + Vector3.up + visual.forward * reach;
+        bool landed = false;
         int n = HitboxService.Check(center, size, visual.rotation, hit =>
         {
             var e = hit.GetComponentInParent<EnemyFollow>();
-            if (e) e.TakeHit(damage);
+            if (e) { e.TakeHit(damage); landed = true; }
         }, ignore: transform);
+        if (landed) { bool heavy = kind == "heavy"; Juice.Impact(heavy ? 0.1f : 0.05f, heavy ? 0.5f : 0.2f); }
         if (logStateChanges) Debug.Log($"[Player] {kind} attack, hit {n}", this);
     }
 

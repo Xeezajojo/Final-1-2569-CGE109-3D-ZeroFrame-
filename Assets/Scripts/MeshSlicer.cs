@@ -128,12 +128,13 @@ public static class MeshSlicer
         m.RecalculateBounds();
 
         var go = new GameObject("Piece") { transform = { position = center } };
+        go.AddComponent<SlicePiece>(); // can be cut again by Arcane Focus
         go.AddComponent<MeshFilter>().sharedMesh = m;
         go.AddComponent<MeshRenderer>().sharedMaterial = mat;
         var mc = go.AddComponent<MeshCollider>(); mc.sharedMesh = m; mc.convex = true;
         var rb = go.AddComponent<Rigidbody>();
         rb.AddForce(dir * push + Vector3.up * push * 0.3f, ForceMode.Impulse);
         rb.AddTorque(Random.insideUnitSphere * push, ForceMode.Impulse);
-        Object.Destroy(go, 6f);
+        // no auto-destroy: pieces stay so they can be cut again (shortcut: they pile up, add a cap if FPS drops)
     }
 }

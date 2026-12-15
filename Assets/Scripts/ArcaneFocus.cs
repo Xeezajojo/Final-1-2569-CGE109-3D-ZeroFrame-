@@ -89,6 +89,15 @@ public class ArcaneFocus : MonoBehaviour
         Vector3 o = cam.transform.position;
         var plane = new Plane(o, o + cam.ScreenPointToRay(a).direction, o + cam.ScreenPointToRay(b).direction);
         int cut = 0;
+        // pieces first: pieces that enemies break into during this slice must not be cut in the same slice
+        foreach (var p in FindObjectsByType<SlicePiece>())
+        {
+            var r = p.GetComponent<MeshRenderer>(); var mf = p.GetComponent<MeshFilter>();
+            if (!r || !mf.sharedMesh || !HitsPoint(cam, r.bounds.center, a, b) || !Crosses(plane, r.bounds)) continue;
+            cut++;
+            MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
+            Destroy(p.gameObject);
+        }
         foreach (var e in FindObjectsByType<EnemyFollow>(FindObjectsSortMode.None))
         {
             if (!HitsBody(cam, e.transform.position, a, b)) continue;
@@ -135,6 +144,18 @@ public class ArcaneFocus : MonoBehaviour
             if (s.z > 0 && DistToSegment(s, a, b) <= cutTolerance) return true;
         }
         return false;
+    }
+
+    bool HitsPoint(Camera cam, Vector3 world, Vector2 a, Vector2 b)
+    {
+        Vector3 s = cam.WorldToScreenPoint(world);
+        return s.z > 0 && DistToSegment(s, a, b) <= cutTolerance;
+    }
+
+    static bool Crosses(Plane plane, Bounds bounds)
+    {
+        Vector3 an = new Vector3(Mathf.Abs(plane.normal.x), Mathf.Abs(plane.normal.y), Mathf.Abs(plane.normal.z));
+        return Mathf.Abs(plane.GetDistanceToPoint(bounds.center)) <= Vector3.Dot(an, bounds.extents);
     }
 
     static float DistToSegment(Vector2 p, Vector2 a, Vector2 b)
