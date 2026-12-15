@@ -34,6 +34,12 @@ namespace RisingKit
         public float zandatsuHeal = 35f;
         public float mouseAimSensitivity = 0.025f;
 
+        [Header("Multi-cut")]
+        [Tooltip("Seconds of slow-motion after a Zandatsu during which more cuts keep slicing the pieces.")]
+        public float multiCutWindow = 3f;
+        [Tooltip("Pieces smaller than this (bounds diagonal, metres) are not cut again.")]
+        public float minPieceSize = 0.3f;
+
         public bool Active { get; private set; }
         public float SlashAngle { get; private set; }
         public Health CurrentTarget { get; private set; }
@@ -49,7 +55,9 @@ namespace RisingKit
         LineRenderer guide;
 
         float scale = 1f;
-        float cutTimer;
+        float cutTimer, multiCutTimer;
+        bool targetReady;
+        Health stunnedLock;   // a stunned enemy stays the target until Blade Mode ends or it dies
         Vector2 aim;
         Vector3 aimPoint;
         readonly List<Health> scratch = new List<Health>();
@@ -99,7 +107,9 @@ namespace RisingKit
                 else Tick(udt);
             }
 
-            scale = Mathf.MoveTowards(scale, Active ? slowScale : 1f, timeBlendSpeed * udt);
+            if (Active) multiCutTimer -= udt;
+            bool slow = Active && (targetReady || multiCutTimer > 0f);
+            scale = Mathf.MoveTowards(scale, slow ? slowScale : 1f, timeBlendSpeed * udt);
             if (!Mathf.Approximately(scale, 1f) || Active) RisingTime.BladeScale = scale;
             else if (RisingTime.BladeScale != 1f) RisingTime.BladeScale = 1f;
 
@@ -123,6 +133,9 @@ namespace RisingKit
             motor.GravityScale = 1f;
             if (guide != null) guide.enabled = false;
             CurrentTarget = null;
+            stunnedLock = null;
+            multiCutTimer = 0f;
+            targetReady = false;
         }
 
         void Tick(float udt)
@@ -142,9 +155,16 @@ namespace RisingKit
             // --- target & aim point ---
             Vector3 camFlat = cam.forward;
             camFlat.y = 0f;
-            CurrentTarget = targetLock != null && targetLock.Current != null
-                ? targetLock.Current
-                : (targetLock != null ? targetLock.FindBest(camFlat, cutRange, 100f) : null);
+            if (stunnedLock == null || stunnedLock.Dead)
+            {
+                Health locked = targetLock != null ? targetLock.Current : null;
+                Health pick = IsReady(locked) ? locked : FindReady(camFlat);
+                if (pick == null)
+                    pick = locked != null ? locked : (targetLock != null ? targetLock.FindBest(camFlat, cutRange, 100f) : null);
+                CurrentTarget = pick;
+                stunnedLock = IsReady(pick) ? pick : null;
+            }
+            else CurrentTarget = stunnedLock;
 
             bool ready = false;
             if (CurrentTarget != null)
@@ -159,6 +179,7 @@ namespace RisingKit
                 else aimPoint = CurrentTarget.Center;
             }
             else aimPoint = transform.position + transform.forward * 4f + Vector3.up * 1.2f;
+            targetReady = ready;
 
             // --- guide line ---
             Vector3 dir = SlashDirection(cam);
@@ -171,6 +192,24 @@ namespace RisingKit
             }
 
             if (input.LightPressed && cutTimer <= 0f) PerformCut(cam, dir);
+        }
+
+        static bool IsReady(Health h) => h != null && !h.Dead && h.TryGetComponent(out IZandatsuTarget z) && z.ZandatsuReady;
+
+        Health FindReady(Vector3 camFlat)
+        {
+            Health best = null;
+            float bestDist = cutRange;
+            foreach (Health h in Health.Enemies)
+            {
+                if (!IsReady(h) || !h.isActiveAndEnabled) continue;
+                Vector3 to = h.transform.position - transform.position;
+                float d = to.magnitude;
+                if (d > bestDist || Vector3.Dot(camFlat, to) < 0f) continue;
+                bestDist = d;
+                best = h;
+            }
+            return best;
         }
 
         Vector3 SlashDirection(Transform cam)
@@ -187,6 +226,10 @@ namespace RisingKit
             // the cut plane contains the slash direction and the camera's view axis
             Vector3 normal = Vector3.Cross(dir, cam.forward).normalized;
             var plane = new Plane(normal, aimPoint);
+
+            // cut the pieces of an earlier Zandatsu first, so the ones made by this cut are not re-cut
+            bool sliced = multiCutTimer > 0f && Sliceable.CutPieces(plane, minPieceSize) > 0;
+            if (sliced) multiCutTimer = multiCutWindow;
 
             bool finished = false;
             scratch.Clear();
@@ -222,10 +265,11 @@ namespace RisingKit
                 }
             }
 
-            Color flash = finished ? new Color(1f, 0.3f, 0.25f) : new Color(0.75f, 1f, 1f);
-            RisingGfx.SlashFlash(aimPoint - dir * 8f, aimPoint + dir * 8f, flash, finished ? 0.14f : 0.07f, 0.35f);
-            RisingCamera.Instance?.Shake(finished ? 0.2f : 0.05f, 0.25f);
-            RisingTime.Hitstop(finished ? 0.30f : 0.04f);
+            bool big = finished || sliced;
+            Color flash = big ? new Color(1f, 0.3f, 0.25f) : new Color(0.75f, 1f, 1f);
+            RisingGfx.SlashFlash(aimPoint - dir * 8f, aimPoint + dir * 8f, flash, big ? 0.14f : 0.07f, 0.35f);
+            RisingCamera.Instance?.Shake(big ? 0.2f : 0.05f, 0.25f);
+            RisingTime.Hitstop(finished ? 0.30f : sliced ? 0.08f : 0.04f);
         }
 
         void Zandatsu(IZandatsuTarget target, Plane plane)
@@ -234,6 +278,7 @@ namespace RisingKit
             energy = maxEnergy;
             health.Heal(zandatsuHeal);
             LastZandatsuTime = Time.unscaledTime;
+            multiCutTimer = multiCutWindow;
             ZandatsuCount++;
         }
     }

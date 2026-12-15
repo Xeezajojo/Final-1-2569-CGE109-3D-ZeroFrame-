@@ -38,6 +38,7 @@ namespace RisingKit
 
         RisingInput input;
         RaidenMotor motor;
+        BladeMode blade;
         float cooldown, sightLost, mouseFlick, lastStickX;
         readonly List<Health> candidates = new List<Health>();
 
@@ -45,6 +46,7 @@ namespace RisingKit
         {
             input = GetComponent<RisingInput>();
             motor = GetComponent<RaidenMotor>();
+            blade = GetComponent<BladeMode>();
         }
 
         void Update()
@@ -60,7 +62,7 @@ namespace RisingKit
                 else if (!Acquire()) RisingCamera.Instance?.Recenter();
             }
 
-            if (Current != null) HandleSwitch(dt);
+            if (Current != null && (blade == null || !blade.Active)) HandleSwitch(dt);
             else mouseFlick = 0f;
 
             motor.FaceTarget = Current != null ? Current.transform : null;

@@ -9,6 +9,32 @@ namespace RisingKit
         public float lifetime = 6f;
         public float pieceMass = 3f;
 
+        static readonly System.Collections.Generic.List<Sliceable> pieces = new System.Collections.Generic.List<Sliceable>();
+        static readonly System.Collections.Generic.List<Sliceable> snapshot = new System.Collections.Generic.List<Sliceable>();
+
+        void OnDestroy() => pieces.Remove(this);
+
+        /// <summary>Slices every live piece (made by an earlier Cut) that the plane passes through. Returns how many were cut.</summary>
+        public static int CutPieces(Plane worldPlane, float minSize)
+        {
+            snapshot.Clear();
+            snapshot.AddRange(pieces);
+            int cut = 0;
+            foreach (Sliceable s in snapshot)
+            {
+                if (s == null) continue;
+                Bounds b = s.GetComponent<MeshRenderer>().bounds;
+                if (b.size.magnitude < minSize) continue;
+                Vector3 n = worldPlane.normal;
+                float reach = Mathf.Abs(n.x) * b.extents.x + Mathf.Abs(n.y) * b.extents.y + Mathf.Abs(n.z) * b.extents.z;
+                if (Mathf.Abs(worldPlane.GetDistanceToPoint(b.center)) > reach) continue;
+                if (s.Cut(worldPlane) == null) continue;
+                Destroy(s.gameObject);
+                cut++;
+            }
+            return cut;
+        }
+
         /// <summary>Slices along a world-space plane. The original object is left untouched — hide or destroy it yourself.</summary>
         public GameObject[] Cut(Plane worldPlane)
         {
@@ -54,6 +80,12 @@ namespace RisingKit
             rb.mass = pieceMass;
             rb.linearVelocity = velocity + Vector3.up * 1.5f;
             rb.angularVelocity = Random.insideUnitSphere * 3f;
+
+            var piece = go.AddComponent<Sliceable>();
+            piece.separationSpeed = separationSpeed;
+            piece.lifetime = lifetime;
+            piece.pieceMass = pieceMass;
+            pieces.Add(piece);
 
             Destroy(go, lifetime);
             return go;

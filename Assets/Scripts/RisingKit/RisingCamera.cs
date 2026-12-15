@@ -99,7 +99,10 @@ namespace RisingKit
                 float wantYaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
                 float k = 1f - Mathf.Exp(-(bladeOn ? 8f : 6f) * dt);
                 yaw = Mathf.LerpAngle(yaw, wantYaw, k);
-                pitch = Mathf.Lerp(pitch, bladeOn ? 8f : 14f, k);
+                Vector3 up = locked.Center - (target.position + pivotOffset);
+                float elevation = Mathf.Atan2(up.y, new Vector2(up.x, up.z).magnitude) * Mathf.Rad2Deg;
+                float wantPitch = Mathf.Clamp((bladeOn ? 8f : 14f) - elevation, minPitch, maxPitch);
+                pitch = Mathf.Lerp(pitch, wantPitch, k);
             }
             else if (recenterTime > 0f)
             {
