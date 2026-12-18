@@ -128,7 +128,7 @@ public static class MeshSlicer
         m.RecalculateBounds();
 
         var go = new GameObject("Piece") { transform = { position = center } };
-        go.AddComponent<SlicePiece>(); // can be cut again by Arcane Focus
+        go.AddComponent<SlicePiece>().localCut = -dir; // cut again by Arcane Focus; spurts out of the cut face (piece starts unrotated)
         go.AddComponent<MeshFilter>().sharedMesh = m;
         go.AddComponent<MeshRenderer>().sharedMaterial = mat;
         var mc = go.AddComponent<MeshCollider>(); mc.sharedMesh = m; mc.convex = true;

@@ -12,7 +12,7 @@ GameObject:
   - component: {fileID: 416603794957490438}
   - component: {fileID: 5276769836824050152}
   m_Layer: 0
-  m_Name: Enemy
+  m_Name: EnemyNewPlayer
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -82,6 +82,11 @@ MonoBehaviour:
   stunDuration: 4
   model: {fileID: 0}
   showDebug: 1
+  hitFlash: {r: 1, g: 1, b: 1, a: 1}
+  flashTime: 0.08
+  squash: 0.25
+  squashTime: 0.15
+  knockDecay: 30
 --- !u!1 &3488159987159231545
 GameObject:
   m_ObjectHideFlags: 0
@@ -239,7 +244,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 0}
+  - {fileID: 2100000, guid: 89e1afae3fc2ee04f8a5e895da2890bf, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0

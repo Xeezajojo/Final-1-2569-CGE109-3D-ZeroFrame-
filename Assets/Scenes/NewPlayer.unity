@@ -516,7 +516,7 @@ MonoBehaviour:
   waveCounts: 03000000050000000800000001000000
   wavePause: 4
   enemyPrefab: {fileID: 1182711384752329063, guid: 48b9f9e6b871e71489e83af635378c82, type: 3}
-  bossPrefab: {fileID: 0}
+  bossPrefab: {fileID: 8787551896213403357, guid: abb8b050e006f7640a1f50fd3269b2a4, type: 3}
   bossHp: 300
   bossScale: 2
   showDebug: 1
@@ -627,7 +627,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0.0023034688, y: -0.0010159613, z: -0.0013737216, w: 0.99999595}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 50, y: 1, z: 50}
+  m_LocalScale: {x: 500, y: 1, z: 500}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}

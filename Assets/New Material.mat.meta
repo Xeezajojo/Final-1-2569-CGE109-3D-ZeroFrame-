@@ -1,11 +1,6 @@
 fileFormatVersion: 2
-<<<<<<<< HEAD:Assets/New Material.mat.meta
 guid: 8aa700a83006b0f4abd0d9879db1a354
 NativeFormatImporter:
-========
-guid: 3d4c95e20468a724cad7b5010e9f7531
-PrefabImporter:
->>>>>>>> 7b26b0c627bf1d058a569e9ba1de9a7d190b4cfa:Assets/Prefabs/Enemy.prefab.meta
   externalObjects: {}
   mainObjectFileID: 2100000
   userData: 

@@ -44,6 +44,11 @@ public class PlayerMovement : MonoBehaviour
     public Vector3 heavySize = new Vector3(2.5f, 2f, 3f);
     public float heavyReach = 2f;
 
+    [Header("Attack Juice")]
+    public float lunge = 0.35f;          // metres stepped forward on each swing
+    public float knockLight = 5f;        // enemy knockback speed (m/s)
+    public float knockHeavy = 11f;
+
     [Header("Debug")]
     public bool showDebug = true;       // F1 toggles
     public bool logStateChanges = true;
@@ -59,6 +64,7 @@ public class PlayerMovement : MonoBehaviour
     Vector3 dodgeDir;
     Vector2 rawInput, smoothInput;
     Vector3 heading;         // flat direction the body is moving/facing; turns smoothly
+    [HideInInspector] public Vector3 focusFace;   // set by ArcaneFocus: lean toward the latest cut
     LockOn lockOn;
 
     void Awake()
@@ -158,7 +164,11 @@ public class PlayerMovement : MonoBehaviour
         // face movement direction; face the locked target only when not Ninja Running
         Vector3 face = heading;
         if (lockOn.Target && !runHeld) { face = lockOn.AimPoint - transform.position; face.y = 0; face.Normalize(); }
-        visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(face), turnSpeed * Time.deltaTime);
+        // in Focus, turn toward the latest cut in real time (scaled time is nearly frozen there)
+        bool focusTurn = ArcaneFocus.Active && focusFace != Vector3.zero;
+        if (focusTurn) face = heading = focusFace;
+        visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(face),
+            turnSpeed * (focusTurn ? Time.unscaledDeltaTime * 2f : Time.deltaTime));
 
         // --- attack: light = left mouse / gamepad X, heavy = right mouse / gamepad Y ---
         attackCd -= Time.deltaTime;
@@ -198,14 +208,30 @@ public class PlayerMovement : MonoBehaviour
 
     void Strike(int damage, Vector3 size, float reach, string kind)
     {
+        bool heavy = kind == "heavy";
+        cc.Move(visual.forward * (heavy ? lunge * 1.6f : lunge));
         Vector3 center = transform.position + Vector3.up + visual.forward * reach;
+        Juice.SlashArc(transform.position + Vector3.up * 1.1f + visual.forward * 0.4f, visual.rotation, reach + 0.6f,
+                       heavy ? new Color(0.85f, 0.9f, 1f) : new Color(1f, 1f, 1f, 0.8f), heavy ? 0.35f : 0.18f);
         bool landed = false;
         int n = HitboxService.Check(center, size, visual.rotation, hit =>
         {
             var e = hit.GetComponentInParent<EnemyFollow>();
-            if (e) { e.TakeHit(damage); landed = true; }
+            if (!e) return;
+            e.TakeHit(damage);
+            e.Knock(visual.forward * (heavy ? knockHeavy : knockLight));
+            Vector3 at = hit.ClosestPoint(transform.position + Vector3.up);
+            Juice.Blood(at, visual.forward, heavy ? 1.6f : 0.7f);
+            Juice.Sparks(at, visual.forward, Color.white, heavy ? 6 : 3);   // a little blade glint on top
+            Juice.ComboHit();
+            landed = true;
         }, ignore: transform);
-        if (landed) { bool heavy = kind == "heavy"; Juice.Impact(heavy ? 0.1f : 0.05f, heavy ? 0.5f : 0.2f); }
+        if (landed)
+        {
+            Juice.Impact(heavy ? 0.1f : 0.05f, heavy ? 0.5f : 0.2f);
+            Juice.FovKick(heavy ? 6f : 1.5f);
+            if (heavy) Juice.ScreenFlash(new Color(1f, 1f, 1f, 0.25f), 0.12f);
+        }
         if (logStateChanges) Debug.Log($"[Player] {kind} attack, hit {n}", this);
     }
 
