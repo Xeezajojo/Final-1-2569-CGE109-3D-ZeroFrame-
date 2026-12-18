@@ -22,9 +22,20 @@ public class EnemySpawner : MonoBehaviour
     public float maxInterval = 4f;
     public float firstDelay = 1.5f;
 
+    [Header("Waves")]
+    [Tooltip("Enemies per wave. The LAST entry is the boss wave (spawns that many bosses).")]
+    public int[] waveCounts = { 3, 5, 8, 1 };
+    [Tooltip("Seconds of rest between waves.")] public float wavePause = 4f;
+
     [Header("Enemy")]
     [Tooltip("Empty = build the placeholder enemy (same layout as Tools > Create Enemy).")]
     public GameObject enemyPrefab;
+
+    [Header("Boss")]
+    [Tooltip("Empty = placeholder enemy scaled up by bossScale.")]
+    public GameObject bossPrefab;
+    [Tooltip("0 = keep the prefab's own HP.")] public int bossHp = 300;
+    public float bossScale = 2f;
 
     [Header("Debug")]
     public bool showDebug = true;
@@ -34,16 +45,32 @@ public class EnemySpawner : MonoBehaviour
     Camera cam;
     float timer;
     Material placeholderMat;
+    int wave = -1;          // index into waveCounts; -1 = not started
+    int toSpawn;            // enemies of this wave not spawned yet
+    bool allClear;
+
+    public int Wave => wave + 1;
+    bool BossWave => wave == waveCounts.Length - 1;
 
     void Start()
     {
         player = FindAnyObjectByType<PlayerMovement>();
-        timer = firstDelay;
+        if (waveCounts == null || waveCounts.Length == 0) { Debug.LogWarning("[Spawner] waveCounts is empty", this); enabled = false; return; }
+        NextWave(firstDelay);
+    }
+
+    void NextWave(float delay)
+    {
+        wave++;
+        if (wave >= waveCounts.Length) { allClear = true; Debug.Log("[Spawner] ALL WAVES CLEAR", this); return; }
+        toSpawn = Mathf.Max(1, waveCounts[wave]);
+        timer = delay;
+        Debug.Log($"[Spawner] Wave {Wave}/{waveCounts.Length}{(BossWave ? " BOSS" : "")}: {toSpawn} enemies", this);
     }
 
     void Update()
     {
-        if (!player) return;
+        if (!player || allClear) return;
         cam = Camera.main;
         alive.RemoveAll(e => !e); // killed enemies
 
@@ -54,17 +81,20 @@ public class EnemySpawner : MonoBehaviour
             {
                 Destroy(alive[i].gameObject);
                 alive.RemoveAt(i);
+                toSpawn++; // left behind, not killed: it comes back so the wave can still be cleared
             }
         }
 
+        if (toSpawn == 0 && alive.Count == 0) { NextWave(wavePause); return; }
+
         timer -= Time.deltaTime;
-        if (timer > 0f || alive.Count >= maxAlive) return;
+        if (timer > 0f || toSpawn == 0 || alive.Count >= maxAlive) return;
         timer = Random.Range(minInterval, maxInterval);
 
         if (TryFindSpot(center, out Vector3 spot))
         {
-            var e = Spawn(spot);
-            if (e) alive.Add(e);
+            var e = Spawn(spot, BossWave);
+            if (e) { alive.Add(e); toSpawn--; }
         }
     }
 
@@ -111,11 +141,18 @@ public class EnemySpawner : MonoBehaviour
         return false;
     }
 
-    EnemyFollow Spawn(Vector3 p)
+    EnemyFollow Spawn(Vector3 p, bool boss)
     {
-        GameObject go = enemyPrefab ? Instantiate(enemyPrefab, p, Quaternion.identity) : BuildPlaceholder(p);
+        GameObject prefab = boss ? bossPrefab : enemyPrefab;
+        GameObject go = prefab ? Instantiate(prefab, p, Quaternion.identity) : BuildPlaceholder(p);
         var e = go.GetComponent<EnemyFollow>();
-        if (!e) { Debug.LogWarning("[Spawner] enemy prefab has no EnemyFollow", this); Destroy(go); }
+        if (!e) { Debug.LogWarning("[Spawner] enemy prefab has no EnemyFollow", this); Destroy(go); return null; }
+        if (boss)
+        {
+            go.name = "Boss";
+            if (!prefab) go.transform.localScale *= bossScale;
+            if (bossHp > 0) e.SetMaxHp(bossHp);
+        }
         return e;
     }
 
@@ -164,6 +201,7 @@ public class EnemySpawner : MonoBehaviour
     void OnGUI()
     {
         if (!showDebug || !Application.isPlaying) return;
-        GUI.Label(new Rect(10, 150, 260, 24), $"Enemies {alive.Count}/{maxAlive}  next in {Mathf.Max(0f, timer):F1}s");
+        string head = allClear ? "ALL WAVES CLEAR" : $"Wave {Wave}/{waveCounts.Length}{(BossWave ? " BOSS" : "")}  left to spawn {toSpawn}";
+        GUI.Label(new Rect(10, 150, 360, 44), $"{head}\nEnemies {alive.Count}/{maxAlive}  next in {Mathf.Max(0f, timer):F1}s");
     }
 }

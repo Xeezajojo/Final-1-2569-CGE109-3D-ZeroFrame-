@@ -51,6 +51,9 @@ public class EnemyFollow : MonoBehaviour
                 Debug.LogWarning($"[Enemy] Collider on '{c.name}' - belongs on '{name}'.", c);
     }
 
+    /// Spawner hook (boss HP): sets HP and max HP after Awake already ran.
+    public void SetMaxHp(int value) { hp = maxHp = value; }
+
     /// Finisher hook: the only way to kill a stunned enemy.
     public void Kill() { Debug.Log($"[Enemy] '{name}' killed", this); Destroy(gameObject); }
 
