@@ -1,6 +1,12 @@
 fileFormatVersion: 2
+<<<<<<<< HEAD:Assets/Enemy.prefab.meta
 guid: 48b9f9e6b871e71489e83af635378c82
 PrefabImporter:
+========
+guid: 55b415ce22a6f994ebe294befa842a44
+folderAsset: yes
+DefaultImporter:
+>>>>>>>> 7b26b0c627bf1d058a569e9ba1de9a7d190b4cfa:Assets/mateirel.meta
   externalObjects: {}
   userData: 
   assetBundleName: 

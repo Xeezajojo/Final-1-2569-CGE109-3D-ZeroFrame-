@@ -1,207 +1,27 @@
-using System.Collections.Generic;
 using UnityEngine;
 
-/// Spawns enemies on a ring around the Player, out of the camera's view, and removes the ones that fall far behind.
-/// Add this component to any object in the scene.
-/// shortcut: no pooling (enemies are Instantiated and Destroyed), and the placeholder is built like Tools > Create Enemy.
+/// <summary>Spawns an Enemy at this object's position and respawns it a few seconds after it dies.</summary>
 public class EnemySpawner : MonoBehaviour
 {
-    [Header("Ring")]
-    public float minRadius = 22f;                 // keep outside LockOn.range (20) so new enemies are not locked at once
-    public float maxRadius = 30f;
-    public float despawnRadius = 45f;
-    [Tooltip("Spawn points must be this far outside the screen. 0.15 = 15% of the screen size.")]
-    [Range(0f, 0.5f)] public float screenMargin = 0.15f;
-    public float minSpacing = 4f;                 // from other enemies
-    public int placementTries = 12;
-    public LayerMask groundMask = ~0;
-
-    [Header("Pace")]
-    public int maxAlive = 6;
-    public float minInterval = 2f;
-    public float maxInterval = 4f;
-    public float firstDelay = 1.5f;
-
-    [Header("Waves")]
-    [Tooltip("Enemies per wave. The LAST entry is the boss wave (spawns that many bosses).")]
-    public int[] waveCounts = { 3, 5, 8, 1 };
-    [Tooltip("Seconds of rest between waves.")] public float wavePause = 4f;
-
-    [Header("Enemy")]
-    [Tooltip("Empty = build the placeholder enemy (same layout as Tools > Create Enemy).")]
     public GameObject enemyPrefab;
+    public float respawnDelay = 5f;
 
-    [Header("Boss")]
-    [Tooltip("Empty = placeholder enemy scaled up by bossScale.")]
-    public GameObject bossPrefab;
-    [Tooltip("0 = keep the prefab's own HP.")] public int bossHp = 300;
-    public float bossScale = 2f;
-
-    [Header("Debug")]
-    public bool showDebug = true;
-
-    readonly List<EnemyFollow> alive = new List<EnemyFollow>();
-    PlayerMovement player;
-    Camera cam;
+    GameObject current;
     float timer;
-    Material placeholderMat;
-    int wave = -1;          // index into waveCounts; -1 = not started
-    int toSpawn;            // enemies of this wave not spawned yet
-    bool allClear;
 
-    public int Wave => wave + 1;
-    bool BossWave => wave == waveCounts.Length - 1;
-
-    void Start()
-    {
-        player = FindAnyObjectByType<PlayerMovement>();
-        if (waveCounts == null || waveCounts.Length == 0) { Debug.LogWarning("[Spawner] waveCounts is empty", this); enabled = false; return; }
-        NextWave(firstDelay);
-    }
-
-    void NextWave(float delay)
-    {
-        wave++;
-        if (wave >= waveCounts.Length) { allClear = true; Debug.Log("[Spawner] ALL WAVES CLEAR", this); return; }
-        toSpawn = Mathf.Max(1, waveCounts[wave]);
-        timer = delay;
-        Debug.Log($"[Spawner] Wave {Wave}/{waveCounts.Length}{(BossWave ? " BOSS" : "")}: {toSpawn} enemies", this);
-    }
+    void Start() => Spawn();
 
     void Update()
     {
-        if (!player || allClear) return;
-        cam = Camera.main;
-        alive.RemoveAll(e => !e); // killed enemies
-
-        Vector3 center = player.transform.position;
-        for (int i = alive.Count - 1; i >= 0; i--)
-        {
-            if (Vector3.Distance(alive[i].transform.position, center) > despawnRadius)
-            {
-                Destroy(alive[i].gameObject);
-                alive.RemoveAt(i);
-                toSpawn++; // left behind, not killed: it comes back so the wave can still be cleared
-            }
-        }
-
-        if (toSpawn == 0 && alive.Count == 0) { NextWave(wavePause); return; }
-
-        timer -= Time.deltaTime;
-        if (timer > 0f || toSpawn == 0 || alive.Count >= maxAlive) return;
-        timer = Random.Range(minInterval, maxInterval);
-
-        if (TryFindSpot(center, out Vector3 spot))
-        {
-            var e = Spawn(spot, BossWave);
-            if (e) { alive.Add(e); toSpawn--; }
-        }
+        if (current) return; // alive (a destroyed object compares equal to null)
+        timer += Time.deltaTime;
+        if (timer >= respawnDelay) Spawn();
     }
 
-    bool TryFindSpot(Vector3 center, out Vector3 spot)
+    void Spawn()
     {
-        for (int i = 0; i < placementTries; i++)
-        {
-            float a = Random.value * Mathf.PI * 2f;
-            float r = Random.Range(minRadius, maxRadius);
-            Vector3 p = center + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * r;
-            if (!Ground(p, out spot)) continue;
-            if (OnScreen(spot) || TooClose(spot)) continue;
-            if (Physics.CheckSphere(spot + Vector3.up, 0.5f, groundMask)) continue; // blocked by a wall or object
-            return true;
-        }
-        spot = Vector3.zero;
-        return false;
-    }
-
-    bool Ground(Vector3 p, out Vector3 spot)
-    {
-        if (Physics.Raycast(p + Vector3.up * 20f, Vector3.down, out RaycastHit hit, 40f, groundMask))
-        {
-            spot = hit.point;
-            return true;
-        }
-        spot = p;
-        return false;
-    }
-
-    // true = inside the screen (plus margin), so reject it. Behind the camera counts as out of view.
-    bool OnScreen(Vector3 p)
-    {
-        if (!cam) return false;
-        Vector3 v = cam.WorldToViewportPoint(p + Vector3.up);
-        if (v.z <= 0f) return false;
-        return v.x > -screenMargin && v.x < 1f + screenMargin && v.y > -screenMargin && v.y < 1f + screenMargin;
-    }
-
-    bool TooClose(Vector3 p)
-    {
-        foreach (var e in alive)
-            if (e && (e.transform.position - p).sqrMagnitude < minSpacing * minSpacing) return true;
-        return false;
-    }
-
-    EnemyFollow Spawn(Vector3 p, bool boss)
-    {
-        GameObject prefab = boss ? bossPrefab : enemyPrefab;
-        GameObject go = prefab ? Instantiate(prefab, p, Quaternion.identity) : BuildPlaceholder(p);
-        var e = go.GetComponent<EnemyFollow>();
-        if (!e) { Debug.LogWarning("[Spawner] enemy prefab has no EnemyFollow", this); Destroy(go); return null; }
-        if (boss)
-        {
-            go.name = "Boss";
-            if (!prefab) go.transform.localScale *= bossScale;
-            if (bossHp > 0) e.SetMaxHp(bossHp);
-        }
-        return e;
-    }
-
-    // Child model first, then EnemyFollow: AddComponent runs Awake at once, and EnemyFollow needs the model.
-    GameObject BuildPlaceholder(Vector3 p)
-    {
-        var enemy = new GameObject("Enemy");
-        enemy.transform.position = p;
-        var cc = enemy.AddComponent<CharacterController>();
-        cc.height = 1.8f; cc.radius = 0.35f; cc.center = new Vector3(0, 0.9f, 0);
-
-        var model = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        model.name = "Model";
-        DestroyImmediate(model.GetComponent<Collider>());
-        model.transform.SetParent(enemy.transform, false);
-        model.transform.localPosition = new Vector3(0, 0.9f, 0);
-        model.transform.localScale = new Vector3(0.7f, 0.9f, 0.7f);
-        if (!placeholderMat) placeholderMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { color = Color.red };
-        model.GetComponent<Renderer>().sharedMaterial = placeholderMat;
-
-        enemy.AddComponent<EnemyFollow>();
-        return enemy;
-    }
-
-    void OnDrawGizmosSelected()
-    {
-        if (!showDebug || !player) return;
-        Vector3 c = player.transform.position;
-        Gizmos.color = Color.green; DrawRing(c, minRadius);
-        Gizmos.color = Color.yellow; DrawRing(c, maxRadius);
-        Gizmos.color = Color.red; DrawRing(c, despawnRadius);
-    }
-
-    static void DrawRing(Vector3 c, float r)
-    {
-        Vector3 prev = c + new Vector3(r, 0f, 0f);
-        for (int i = 1; i <= 48; i++)
-        {
-            float a = i / 48f * Mathf.PI * 2f;
-            Vector3 next = c + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * r;
-            Gizmos.DrawLine(prev, next);
-            prev = next;
-        }
-    }
-
-    void OnGUI()
-    {
-        if (!showDebug || !Application.isPlaying) return;
-        string head = allClear ? "ALL WAVES CLEAR" : $"Wave {Wave}/{waveCounts.Length}{(BossWave ? " BOSS" : "")}  left to spawn {toSpawn}";
-        GUI.Label(new Rect(10, 150, 360, 44), $"{head}\nEnemies {alive.Count}/{maxAlive}  next in {Mathf.Max(0f, timer):F1}s");
+        if (!enemyPrefab) return;
+        current = Instantiate(enemyPrefab, transform.position, transform.rotation);
+        timer = 0f;
     }
 }
