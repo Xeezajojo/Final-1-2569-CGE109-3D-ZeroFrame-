@@ -10,6 +10,7 @@ public class EnemyFollow : MonoBehaviour
     public Transform target;                  // empty = auto-find the Player
     public float speed = 4f;
     public float stopDistance = 1.5f;
+    [Tooltip("During an air combo, enemies still on the ground back off to this distance and wait.")] public float waitRadius = 4f;
     public float turnSpeed = 540f;
     public float gravity = -30f;
 
@@ -157,11 +158,15 @@ public class EnemyFollow : MonoBehaviour
 
         if (stunTimer > 0f) stunTimer -= Time.deltaTime;
 
-        if (followPlayer && target && stunTimer <= 0f && !Airborne && dist > stopDistance)
+        if (followPlayer && target && stunTimer <= 0f && !Airborne)
         {
-            Vector3 dir = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up).normalized;
-            move += dir * speed;
-            visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(dir), turnSpeed * Time.deltaTime);
+            Vector3 flat = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up);
+            Vector3 dir = flat.normalized;
+            // during an air combo, wait in a ring around it instead of crowding under the player's feet
+            if (AirCombo.Shared.Active) { if (flat.magnitude < waitRadius) move -= dir * speed; }
+            else if (flat.magnitude > stopDistance) move += dir * speed;
+            if (dir != Vector3.zero)
+                visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(dir), turnSpeed * Time.deltaTime);
         }
 
         if (Airborne && cc.isGrounded && vVel < 0f) Airborne = false;   // landed

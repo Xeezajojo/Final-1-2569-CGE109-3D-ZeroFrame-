@@ -321,6 +321,16 @@ public class PlayerMovement : MonoBehaviour
         if (logStateChanges) Debug.Log($"[Player] air launch '{best.name}'", this);
     }
 
+    // landed on top of an enemy: slide off sideways instead of standing on its head
+    void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        if (hit.normal.y < 0.3f || !hit.collider.GetComponentInParent<EnemyFollow>()) return;
+        Vector3 away = Vector3.ProjectOnPlane(transform.position - hit.collider.bounds.center, Vector3.up);
+        if (away.sqrMagnitude < 0.01f) away = -visual.forward;
+        hVel = away.normalized * 6f;
+        if (vVel < 0f) vVel = -4f;   // keep falling: don't let the head count as solid ground
+    }
+
     void OnGUI()
     {
         if (!showDebug) return;
