@@ -24,6 +24,18 @@ public class EnemyFollow : MonoBehaviour
     /// Arcane Focus may cut it apart: always for normal enemies, only on the last down for a boss.
     public bool CanSever => !boss || boss.Cycle.IsFinalDown;
     public float HpRatio => maxHp > 0 ? (float)hp / maxHp : 1f;
+    /// Launched into the air (air combo) and not landed yet.
+    public bool Airborne { get; private set; }
+    /// The boss only goes up while it is down.
+    public bool CanLaunch => !boss || boss.Cycle.IsDown;
+
+    /// Throws the enemy straight up by height metres; it hangs at the top while AirCombo.Shared runs.
+    public void Launch(float height)
+    {
+        Airborne = true;
+        knockVel = Vector3.zero;
+        vVel = Mathf.Sqrt(2f * -gravity * Mathf.Max(0.5f, height));
+    }
 
     [Header("Refs")]
     [Tooltip("Child model. Empty = first child.")] public Transform model;
@@ -145,14 +157,17 @@ public class EnemyFollow : MonoBehaviour
 
         if (stunTimer > 0f) stunTimer -= Time.deltaTime;
 
-        if (followPlayer && target && stunTimer <= 0f && dist > stopDistance)
+        if (followPlayer && target && stunTimer <= 0f && !Airborne && dist > stopDistance)
         {
             Vector3 dir = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up).normalized;
             move += dir * speed;
             visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(dir), turnSpeed * Time.deltaTime);
         }
 
-        vVel = cc.isGrounded ? -2f : vVel + gravity * Time.deltaTime;
+        if (Airborne && cc.isGrounded && vVel < 0f) Airborne = false;   // landed
+        if (cc.isGrounded && vVel < 0f) vVel = -2f;
+        else if (Airborne && vVel <= 0f && AirCombo.Shared.Active) vVel = 0f;   // hang at the top while the combo runs
+        else vVel += gravity * Time.deltaTime;
         cc.Move((move + Vector3.up * vVel) * Time.deltaTime);
     }
 
