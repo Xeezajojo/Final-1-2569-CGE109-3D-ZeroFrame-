@@ -6,10 +6,35 @@ using UnityEngine;
 public class SlicePiece : MonoBehaviour
 {
     [Tooltip("Seconds the cut face keeps spurting after the piece is severed.")] public float spurtTime = 2.5f;
+    [Tooltip("Speed (m/s) a piece gets when the player walks into it.")] public float kick = 2.5f;
     [HideInInspector] public Vector3 localCut;   // cut-face direction in the piece's local space
-    float left, next;
+    float left, next, kickCd;
+    Rigidbody rb;
+    static PlayerMovement player;
+    static Collider playerCol;
 
-    void Start() => left = spurtTime;
+    void Start()
+    {
+        left = spurtTime;
+        rb = GetComponent<Rigidbody>();
+        if (!player) { player = FindAnyObjectByType<PlayerMovement>(); playerCol = player ? player.GetComponent<Collider>() : null; }
+        // the player walks through pieces instead of getting stuck on them
+        if (playerCol && TryGetComponent(out Collider c)) Physics.IgnoreCollision(c, playerCol);
+    }
+
+    // walking into a piece knocks it a little, like kicking it
+    void FixedUpdate()
+    {
+        if (!rb || !player || (kickCd -= Time.fixedDeltaTime) > 0f) return;
+        Vector3 d = transform.position - player.transform.position;
+        if (d.y < -0.3f || d.y > 1.5f) return;   // only near the legs
+        d.y = 0f;
+        if (d.sqrMagnitude > 0.8f * 0.8f) return;
+        Vector3 away = d.sqrMagnitude > 0.0001f ? d.normalized : Random.insideUnitSphere.normalized;
+        rb.AddForce(away * kick + Vector3.up * kick * 0.4f, ForceMode.VelocityChange);
+        rb.AddTorque(Random.insideUnitSphere * kick, ForceMode.VelocityChange);
+        kickCd = 0.4f;
+    }
 
     void Update()
     {

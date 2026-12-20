@@ -14,6 +14,17 @@ public class EnemyFollow : MonoBehaviour
     public float turnSpeed = 540f;
     public float gravity = -30f;
 
+    [Header("Attack (not the boss: BossBrain has its own)")]
+    public bool canAttack = true;
+    public float attackRange = 2f;
+    [Tooltip("Short startup before the lunge (a glint + pull-back): the cue to parry. The boss winds up longer.")] public float attackWindup = 0.25f;
+    public float attackCooldownMin = 1.5f, attackCooldownMax = 3f;   // random, so a crowd doesn't swing in unison
+    [Tooltip("Swings per attack: 1-2-3, then the 4th is the heavy finisher.")] public int comboHits = 4;
+    [Tooltip("Seconds between swings in the combo.")] public float comboGap = 0.35f;
+    public Vector3 attackSize = new Vector3(1.8f, 2f, 2f);
+    public float attackKnock = 2f;
+    [Tooltip("Seconds stunned after the player parries this enemy.")] public float parriedStun = 1.5f;
+
     [Header("Health")]
     public int hp = 30;
 
@@ -50,6 +61,8 @@ public class EnemyFollow : MonoBehaviour
     float dist;
     int maxHp;
     float stunTimer;
+    float attackCd = 1f, windupLeft;
+    int comboLeft;      // swings still to come in the current combo
     bool stunUsed;      // stun triggers once; after that the enemy can be killed normally
     BossBrain boss;     // set = hits and kills go to the boss pattern instead
 
@@ -86,6 +99,10 @@ public class EnemyFollow : MonoBehaviour
     /// Spawner hook (boss HP): sets HP and max HP after Awake already ran.
     public void SetMaxHp(int value) { hp = maxHp = value; }
 
+    [Tooltip("Speed the ragdoll is thrown away from the player on death.")] public float ragdollPush = 6f;
+    /// Set by blade-mode severing: the cut pieces replace the body, so no ragdoll.
+    [HideInInspector] public bool noRagdoll;
+
     /// Finisher hook: the only way to kill a stunned enemy.
     public void Kill()
     {
@@ -102,6 +119,13 @@ public class EnemyFollow : MonoBehaviour
         Juice.SlowMo(boss ? 0.15f : 0.35f, boss ? 1.5f : 0.2f);   // a beat of slow motion on every kill
         Juice.FovKick(boss ? 10f : 3f);
         Juice.ScreenFlash(boss ? new Color(0.6f, 0f, 0f, 0.6f) : new Color(0.4f, 0f, 0f, 0.15f), boss ? 0.5f : 0.15f);
+        if (!noRagdoll && visual != transform)
+        {
+            Vector3 away = target ? Vector3.ProjectOnPlane(transform.position - target.position, Vector3.up).normalized : -visual.forward;
+            visual.localScale = baseScale;   // not mid-squash
+            float push = boss ? ragdollPush * 0.4f : ragdollPush;   // the boss is heavy: it drops near where it died
+            Ragdoll.Spawn(visual, away * push + Vector3.up * push * 0.4f, boss ? 20f : 6f);
+        }
         Destroy(gameObject);
     }
 
@@ -158,7 +182,9 @@ public class EnemyFollow : MonoBehaviour
 
         if (stunTimer > 0f) stunTimer -= Time.deltaTime;
 
-        if (followPlayer && target && stunTimer <= 0f && !Airborne)
+        if (!boss && canAttack && target) TickAttack();
+
+        if (followPlayer && target && stunTimer <= 0f && !Airborne && comboLeft == 0)
         {
             Vector3 flat = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up);
             Vector3 dir = flat.normalized;
@@ -174,6 +200,70 @@ public class EnemyFollow : MonoBehaviour
         else if (Airborne && vVel <= 0f && AirCombo.Shared.Active) vVel = 0f;   // hang at the top while the combo runs
         else vVel += gravity * Time.deltaTime;
         cc.Move((move + Vector3.up * vVel) * Time.deltaTime);
+    }
+
+    // close enough -> startup -> combo of comboHits swings, comboGap apart.
+    // Stunned (a parry stuns) or launched mid-combo = the rest of the combo is dropped.
+    void TickAttack()
+    {
+        if (comboLeft > 0)
+        {
+            if (IsStunned || Airborne) { comboLeft = 0; windupLeft = 0f; return; }
+            Vector3 to = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up);
+            if (to != Vector3.zero)   // keep tracking the player between swings
+                visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(to), turnSpeed * Time.deltaTime);
+            if ((windupLeft -= Time.deltaTime) > 0f) return;
+            StrikePlayer(comboHits - --comboLeft);
+            windupLeft = comboGap;
+            if (comboLeft == 0) { windupLeft = 0f; attackCd = Random.Range(attackCooldownMin, attackCooldownMax); }
+            return;
+        }
+        attackCd -= Time.deltaTime;
+        float flat = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up).magnitude;
+        if (attackCd > 0f || IsStunned || Airborne || AirCombo.Shared.Active || flat > attackRange) return;
+        // startup: a quick glint and a small pull-back, then the combo (not the boss's long red wind-up)
+        comboLeft = Mathf.Max(1, comboHits);
+        windupLeft = attackWindup;
+        Color glint = new Color(1f, 0.9f, 0.6f);
+        Flash(glint, 0.08f);
+        Juice.Sparks(transform.position + Vector3.up * 1.6f + visual.forward * 0.4f, Vector3.up, glint, 4);
+        Knock(-visual.forward * 3f);
+    }
+
+    /// Swing number n of the combo (1..comboHits). The last one is the finisher: bigger lunge and knockback.
+    void StrikePlayer(int n)
+    {
+        bool finisher = n >= comboHits;
+        Knock(visual.forward * (finisher ? 7f : 3f));   // step into each swing (a parry below overrides it with a reel-back)
+        Vector3 center = transform.position + visual.forward * (attackSize.z * 0.5f + 0.3f) + Vector3.up;
+        // swings alternate sides; the finisher comes straight down
+        Quaternion arc = visual.rotation * Quaternion.Euler(0f, 0f, finisher ? 90f : (n % 2 == 0 ? 35f : -35f));
+        Juice.SlashArc(transform.position + Vector3.up * 1.1f, arc, attackSize.z * (finisher ? 1.3f : 1f),
+                       new Color(1f, 0.25f, 0.15f), finisher ? 0.45f : 0.25f, 0f);
+        float knock = finisher ? attackKnock * 2.5f : attackKnock * 0.5f;
+        PlayerMovement parriedBy = null;
+        HitboxService.Check(center, attackSize, visual.rotation, hit =>
+        {
+            var p = hit.GetComponentInParent<PlayerMovement>();
+            if (!p || parriedBy) return;
+            if (p.TryParry()) { parriedBy = p; return; }
+            p.Knock(visual.forward, knock);
+            Juice.Impact(finisher ? 0.1f : 0.04f, finisher ? 0.6f : 0.25f);
+            Juice.ScreenFlash(new Color(1f, 0.1f, 0.05f, 0.25f), 0.15f);   // the player got hit
+            Juice.Blood(hit.ClosestPoint(center), visual.forward, 0.8f);
+        }, ignore: transform);
+        if (!parriedBy) return;
+
+        // parried: sparks, reel back, stunned (and so cuttable in Arcane Focus)
+        Vector3 clash = Vector3.Lerp(parriedBy.transform.position, transform.position, 0.4f) + Vector3.up * 1.2f;
+        Juice.Sparks(clash, -visual.forward, new Color(1f, 0.85f, 0.4f), 12);
+        Juice.Popup(clash + Vector3.up * 0.6f, "PARRY", Color.white, 28);
+        Juice.Impact(0.1f, 0.35f);
+        Juice.SlowMo(0.4f, 0.25f);
+        Juice.ComboHit();
+        stunTimer = parriedStun;
+        Knock(-visual.forward * 6f);
+        Debug.Log($"[Enemy] '{name}' was parried", this);
     }
 
     void OnDrawGizmos()

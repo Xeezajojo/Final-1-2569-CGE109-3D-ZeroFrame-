@@ -163,10 +163,11 @@ public class ArcaneFocus : MonoBehaviour
             if (mf.TryGetComponent(out Renderer r))
                 MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
 
-        // skinned models: bake the current pose, then cut that. (BakeMesh with scale applied -> position/rotation only)
+        // skinned models: bake the current pose, then cut that. Skinned bakes come out world-sized already;
+        // useScale=true would apply the renderer's scale again (imported rigs with scale 100 -> giant pieces).
         foreach (var sm in e.GetComponentsInChildren<SkinnedMeshRenderer>())
         {
-            var baked = new Mesh(); sm.BakeMesh(baked, true);
+            var baked = new Mesh(); sm.BakeMesh(baked, false);
             var t = sm.transform;
             MeshSlicer.Spawn(baked, Matrix4x4.TRS(t.position, t.rotation, Vector3.one), sm.sharedMaterial, plane, pieceForce);
         }
@@ -177,6 +178,7 @@ public class ArcaneFocus : MonoBehaviour
         Juice.ScreenFlash(new Color(0.5f, 0f, 0f, 0.35f), 0.2f);
         Juice.Impact(0f, 0.6f);   // shake only: Focus owns time here
         Juice.ComboHit();
+        e.noRagdoll = true;
         e.Kill();
         return true;
     }

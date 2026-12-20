@@ -58,6 +58,10 @@ public class BossBrain : MonoBehaviour
     public float strikeReach = 2f;
     public float knockback = 3f;
 
+    [Header("Parried")]
+    [Tooltip("Stagger added when the player parries a strike.")] public int parryStagger = 25;
+    [Tooltip("Seconds the boss stands open after being parried.")] public float parryStun = 1.2f;
+
     [Header("Down")]
     [Tooltip("Damage needed to knock the boss down.")] public int damageToDown = 60;
     [Tooltip("Down-hits needed to kill it.")] public int downsToKill = 4;
@@ -150,7 +154,7 @@ public class BossBrain : MonoBehaviour
                 {
                     Juice.SlashArc(transform.position + Vector3.up * 1.2f * transform.localScale.y, visual.rotation,
                                    strikeReach + 1.5f, new Color(1f, 0.2f, 0.1f), 0.6f);
-                    Strike(); Enter(State.Strike, strikeRecover);
+                    if (!Strike()) Enter(State.Strike, strikeRecover);
                 }
                 break;
             case State.Strike:
@@ -177,19 +181,37 @@ public class BossBrain : MonoBehaviour
     void Face(Vector3 dir) =>
         visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(dir), turnSpeed * Time.deltaTime);
 
-    void Strike()
+    /// Swings at the player. True if the player parried it (the boss is then staggered here).
+    bool Strike()
     {
         Vector3 center = transform.position + visual.forward * strikeReach + Vector3.up * strikeSize.y * 0.5f;
+        PlayerMovement parriedBy = null;
         HitboxService.Check(center, strikeSize, visual.rotation, hit =>
         {
             var p = hit.GetComponentInParent<PlayerMovement>();
-            if (!p || !p.TryGetComponent(out CharacterController pcc)) return;
-            pcc.Move(visual.forward * knockback);
+            if (!p || parriedBy) return;
+            if (p.TryParry()) { parriedBy = p; return; }
+            p.Knock(visual.forward, knockback);
             Juice.Impact(0.12f, 0.8f);
             Juice.ScreenFlash(new Color(1f, 0.1f, 0.05f, 0.35f), 0.25f);   // the player got hit
             Juice.Blood(hit.ClosestPoint(center), visual.forward, 1.5f);
             Debug.Log("[Boss] strike hit the player", this);
         }, ignore: transform);
+        if (!parriedBy) return false;
+
+        // parried: blades clash, the boss reels and stands open (or goes down if the stagger fills)
+        Vector3 clash = Vector3.Lerp(parriedBy.transform.position, transform.position, 0.35f) + Vector3.up * 1.3f;
+        Juice.Sparks(clash, -visual.forward, new Color(1f, 0.85f, 0.4f), 18);
+        Juice.Popup(clash + Vector3.up, "PARRY", Color.white, 34);
+        Juice.Impact(0.15f, 0.5f);
+        Juice.ScreenFlash(new Color(1f, 1f, 1f, 0.3f), 0.1f);
+        Juice.SlowMo(0.3f, 0.35f);
+        Juice.FovKick(5f);
+        Juice.ComboHit();
+        Debug.Log("[Boss] strike PARRIED", this);
+        follow.TakeHit(parryStagger);
+        if (!Cycle.IsDown && !Cycle.Dead) Enter(State.Strike, parryStun);   // stands reeling: punish window
+        return true;
     }
 
     void OnGUI()

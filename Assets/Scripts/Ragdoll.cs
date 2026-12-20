@@ -1,0 +1,87 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// Turns a dead enemy's model into a physics ragdoll: detaches it, adds a Rigidbody + collider + CharacterJoint
+/// per main bone (Mixamo-style names), pushes it, and removes it after `life` seconds.
+/// Models without those bones just tumble as one rigid body.
+/// shortcut: bones are built at death (a few ms per enemy) and there is no pooling; pre-build in the prefab if many die at once.
+public static class Ragdoll
+{
+    // bone name -> mass. Order matters: parents before children.
+    static readonly (string name, float mass)[] Parts =
+    {
+        ("Hips", 3f), ("Spine1", 2.5f), ("Head", 1f),
+        ("LeftArm", 0.6f), ("LeftForeArm", 0.4f), ("RightArm", 0.6f), ("RightForeArm", 0.4f),
+        ("LeftUpLeg", 1.2f), ("LeftLeg", 0.8f), ("RightUpLeg", 1.2f), ("RightLeg", 0.8f),
+    };
+
+    public static void Spawn(Transform model, Vector3 push, float life = 6f)
+    {
+        model.SetParent(null, true);
+        foreach (var r in model.GetComponentsInChildren<Renderer>())
+        {
+            r.SetPropertyBlock(null);   // drop any hit-flash tint
+            if (r is SkinnedMeshRenderer sm) sm.updateWhenOffscreen = true;   // bounds follow the falling bones
+        }
+
+        var all = model.GetComponentsInChildren<Transform>();
+        var bodies = new Dictionary<Transform, Rigidbody>();
+        foreach (var (name, mass) in Parts)
+        {
+            var bone = Find(all, name);
+            if (!bone) continue;
+            var rb = bone.gameObject.AddComponent<Rigidbody>();
+            rb.mass = mass;
+            AddCollider(bone, name);
+            var parent = Parent(bone, bodies);
+            if (parent)
+            {
+                var j = bone.gameObject.AddComponent<CharacterJoint>();
+                j.connectedBody = parent;
+                j.enableProjection = true;   // keeps limbs from stretching apart on big hits
+            }
+            bodies[bone] = rb;
+        }
+
+        if (bodies.Count == 0)   // no rig: one tumbling body
+        {
+            var rb = model.gameObject.AddComponent<Rigidbody>();
+            if (!model.GetComponent<Collider>()) model.gameObject.AddComponent<BoxCollider>();
+            bodies[model] = rb;
+        }
+
+        foreach (var rb in bodies.Values) rb.linearVelocity = push;
+
+        // the player walks through corpses, like cut pieces
+        var player = Object.FindAnyObjectByType<PlayerMovement>();
+        var playerCol = player ? player.GetComponent<Collider>() : null;
+        if (playerCol) foreach (var c in model.GetComponentsInChildren<Collider>()) Physics.IgnoreCollision(c, playerCol);
+        Object.Destroy(model.gameObject, life);
+    }
+
+    static Transform Find(Transform[] all, string name)
+    {
+        foreach (var t in all) if (t.name == name || t.name.EndsWith(":" + name)) return t;
+        return null;
+    }
+
+    static Rigidbody Parent(Transform bone, Dictionary<Transform, Rigidbody> bodies)
+    {
+        for (var p = bone.parent; p; p = p.parent) if (bodies.TryGetValue(p, out var rb)) return rb;
+        return null;
+    }
+
+    // Capsule from the bone to its first child bone, in the bone's own space (so import scale doesn't matter).
+    static void AddCollider(Transform bone, string name)
+    {
+        Vector3 to = bone.childCount > 0 ? bone.GetChild(0).localPosition : Vector3.up * 0.1f;
+        float len = to.magnitude;
+        if (name == "Head") { var s = bone.gameObject.AddComponent<SphereCollider>(); s.radius = len * 0.5f; s.center = to * 0.5f; return; }
+        var c = bone.gameObject.AddComponent<CapsuleCollider>();
+        Vector3 a = new Vector3(Mathf.Abs(to.x), Mathf.Abs(to.y), Mathf.Abs(to.z));
+        c.direction = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
+        c.center = to * 0.5f;
+        c.height = len;
+        c.radius = len * (name == "Hips" || name == "Spine1" ? 0.5f : 0.2f);
+    }
+}

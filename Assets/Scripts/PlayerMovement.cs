@@ -57,6 +57,10 @@ public class PlayerMovement : MonoBehaviour
     [Tooltip("Seconds after a slam in which Jump follows the enemies up.")] public float followWindow = 1.5f;
     [Tooltip("Heavy in the air launches the nearest grounded enemy within this range.")] public float airLaunchRange = 8f;
 
+    [Header("Parry (F / gamepad RB)")]
+    [Tooltip("Seconds after the press in which an incoming strike is parried.")] public float parryWindow = 0.2f;
+    [Tooltip("Seconds before another parry can be tried after a miss.")] public float parryCooldown = 0.6f;
+
     [Header("Debug")]
     public bool showDebug = true;       // F1 toggles
     public bool logStateChanges = true;
@@ -69,6 +73,9 @@ public class PlayerMovement : MonoBehaviour
     float vVel;              // vertical velocity
     float coyote, dodgeTimer, dodgeCd, attackCd, heavyTimer;
     bool diving, inCombo;    // plunging toward a slam / up in an air combo
+    float parryLeft, parryCd;
+    Vector3 knockVel;        // being shoved by a hit; fades out instead of teleporting
+    const float knockDecay = 25f;   // m/s lost per second
     float followUntil;       // super jump allowed until this time (after a slam)
     int airJumpsLeft;
     Vector3 dodgeDir;
@@ -76,10 +83,15 @@ public class PlayerMovement : MonoBehaviour
     Vector3 heading;         // flat direction the body is moving/facing; turns smoothly
     [HideInInspector] public Vector3 focusFace;   // set by ArcaneFocus: lean toward the latest cut
     LockOn lockOn;
+    Animator anim;           // on the model; layer 1 = upper body only (air swings over the Fall legs)
+    int comboStep;           // 1..4, which swing clip plays next
+    float lastSwing;
 
     void Awake()
     {
         cc = GetComponent<CharacterController>();
+        anim = GetComponentInChildren<Animator>();
+        if (anim) anim.SetLayerWeight(1, 1f);   // its idle state is empty, so the base layer shows through
         lockOn = GetComponent<LockOn>();
         if (!lockOn) lockOn = gameObject.AddComponent<LockOn>(); // old Player objects get it too
         if (!GetComponent<ArcaneFocus>()) gameObject.AddComponent<ArcaneFocus>();
@@ -138,6 +150,14 @@ public class PlayerMovement : MonoBehaviour
             heading = Vector3.ProjectOnPlane(dodgeDir, Vector3.up).normalized;
             dodgeTimer = dodgeTime;
             dodgeCd = dodgeTime + dodgeCooldown;
+            if (anim)
+            {
+                // unlocked, the body turns into the dash, so it is always a forward dodge; locked on, it keeps facing the target
+                Vector3 l = visual.InverseTransformDirection(dodgeDir);
+                string clip = !(lockOn.Target && !runHeld) ? "Dodge_F"
+                    : Mathf.Abs(l.x) > Mathf.Abs(l.z) ? (l.x > 0f ? "Dodge_R" : "Dodge_L") : (l.z >= 0f ? "Dodge_F" : "Dodge_B");
+                if (anim.HasState(0, Animator.StringToHash(clip))) anim.CrossFadeInFixedTime(clip, 0.04f, 0);
+            }
         }
 
         if (diving)
@@ -172,7 +192,7 @@ public class PlayerMovement : MonoBehaviour
             if (jumpPressed)
             {
                 // right after a slam: jump up to the launched enemies and start the air combo
-                if (grounded && Time.time < followUntil) { vVel = Mathf.Sqrt(launchHeight * -2f * gravity); coyote = 0f; followUntil = 0f; inCombo = true; }
+                if (grounded && Time.time < followUntil) { vVel = Mathf.Sqrt(launchHeight * -2f * gravity); coyote = 0f; followUntil = 0f; inCombo = true; if (anim) anim.CrossFadeInFixedTime("Jump", 0.08f, 0); }
                 else if (coyote > 0f) { vVel = Mathf.Sqrt(jumpHeight * -2f * gravity); coyote = 0f; }
                 else if (airJumpsLeft > 0) { vVel = Mathf.Sqrt(jumpHeight * -2f * gravity); airJumpsLeft--; }
             }
@@ -180,7 +200,8 @@ public class PlayerMovement : MonoBehaviour
             else vVel += gravity * Time.deltaTime;
         }
 
-        cc.Move((hVel + Vector3.up * vVel) * Time.deltaTime);
+        cc.Move((hVel + knockVel + Vector3.up * vVel) * Time.deltaTime);
+        knockVel = Vector3.MoveTowards(knockVel, Vector3.zero, knockDecay * Time.deltaTime);
 
         // face movement direction; face the locked target only when not Ninja Running
         Vector3 face = heading;
@@ -202,10 +223,21 @@ public class PlayerMovement : MonoBehaviour
             bool heavy = heavyPressed && !lightPressed;
             // heavy in the air: launch the next enemy mid-combo, otherwise plunge down into a slam
             if (heavy && !grounded && inCombo) AirLaunch();
-            else if (heavy && !grounded) { diving = true; attackCd = heavyCooldown; }
+            else if (heavy && !grounded) { diving = true; attackCd = heavyCooldown; if (anim) anim.CrossFadeInFixedTime("Slam", 0.08f, 0); }
             else Attack(heavy);
         }
         if (heavyTimer > 0f && (heavyTimer -= Time.deltaTime) <= 0f) Strike(heavyDamage, heavySize, heavyReach, "heavy");
+
+        // --- parry: F / gamepad RB, a short window that turns the next incoming strike ---
+        parryLeft -= Time.deltaTime; parryCd -= Time.deltaTime;
+        bool parryPressed = (kb != null && kb.fKey.wasPressedThisFrame) || (gp != null && gp.rightShoulder.wasPressedThisFrame);
+        if (parryPressed && parryCd <= 0f && !ArcaneFocus.Active)
+        {
+            parryLeft = parryWindow;
+            parryCd = parryCooldown;
+            Juice.SlashArc(transform.position + Vector3.up * 1.1f + visual.forward * 0.3f, visual.rotation * Quaternion.Euler(0f, 0f, 90f),
+                           1.1f, new Color(1f, 0.9f, 0.6f, 0.7f), 0.15f, 0f);   // guard flash: shows the window opened
+        }
 
         // --- state ---
         State s = dodgeTimer > 0f ? State.Dodge
@@ -217,11 +249,30 @@ public class PlayerMovement : MonoBehaviour
             if (logStateChanges) Debug.Log($"[Player] {CurrentState} -> {s}  speed={hVel.magnitude:F1}", this);
             CurrentState = s;
         }
+
+        if (anim)
+        {
+            Vector3 lv = visual.InverseTransformDirection(hVel);   // m/s in the body's frame: drives the 8-way walk/run blend
+            anim.SetFloat("MoveX", lv.x, 0.1f, Time.deltaTime);
+            anim.SetFloat("MoveY", lv.z, 0.1f, Time.deltaTime);
+            anim.SetFloat("VSpeed", vVel);
+            anim.SetBool("Grounded", coyote > 0f && !diving);
+        }
+    }
+
+    /// Swing clip: full body on the ground; in the air only the upper-body layer, so the legs keep falling.
+    void PlayAttack(bool heavy)
+    {
+        if (!anim) return;
+        comboStep = heavy ? 4 : (Time.time - lastSwing < 0.8f ? comboStep % 4 + 1 : 1);
+        lastSwing = Time.time;
+        anim.CrossFadeInFixedTime("Attack" + comboStep, 0.05f, cc.isGrounded ? 0 : 1, 0f);
     }
 
     /// Slash: a hitbox in front of the model hits every enemy inside it.
     public void Attack(bool heavy = false)
     {
+        PlayAttack(heavy);
         if (heavy)
         {
             attackCd = heavyCooldown;
@@ -267,6 +318,7 @@ public class PlayerMovement : MonoBehaviour
     /// Landing of a dive: enemies around go up; Jump within followWindow follows them.
     void Slam()
     {
+        if (anim) anim.CrossFadeInFixedTime("SlamLand", 0.03f, 0);
         AirCombo.Shared.Reset();
         int up = 0;
         if (AirCombo.Shared.TryLaunch(0))   // the slam counts as one launch, however many it throws
@@ -294,6 +346,7 @@ public class PlayerMovement : MonoBehaviour
     /// Heavy mid-combo: the nearest grounded enemy goes up to the player's height and the player dashes over.
     void AirLaunch()
     {
+        PlayAttack(true);
         attackCd = attackCooldown;
         EnemyFollow best = null;
         float bestD = airLaunchRange;
@@ -319,6 +372,23 @@ public class PlayerMovement : MonoBehaviour
         Juice.ComboHit();
         Juice.Impact(0.05f, 0.3f);
         if (logStateChanges) Debug.Log($"[Player] air launch '{best.name}'", this);
+    }
+
+    /// Shoves the player along dir so it slides about distance metres and eases to a stop.
+    public void Knock(Vector3 dir, float distance)
+    {
+        dir = Vector3.ProjectOnPlane(dir, Vector3.up).normalized;
+        knockVel = dir * Mathf.Sqrt(2f * knockDecay * Mathf.Max(0f, distance));   // v^2 = 2*a*d
+    }
+
+    /// Called by an attacker when its strike reaches the player. True = parried (the attacker reacts);
+    /// a parry is free to repeat right away.
+    public bool TryParry()
+    {
+        if (parryLeft <= 0f) return false;
+        parryLeft = 0f;
+        parryCd = 0f;
+        return true;
     }
 
     // landed on top of an enemy: slide off sideways instead of standing on its head
