@@ -124,7 +124,7 @@ MonoBehaviour:
   stunHpPercent: 0.1
   stunDuration: 4
   model: {fileID: 0}
-  showDebug: 1
+  showDebug: 0
   hitFlash: {r: 1, g: 1, b: 1, a: 1}
   flashTime: 0.08
   squash: 0.25

@@ -105,7 +105,7 @@ MonoBehaviour:
   airLaunchRange: 8
   parryWindow: 0.2
   parryCooldown: 0.6
-  showDebug: 1
+  showDebug: 0
   logStateChanges: 1
   focusFace: {x: 0, y: 0, z: 0}
 --- !u!1 &8630694306430877833

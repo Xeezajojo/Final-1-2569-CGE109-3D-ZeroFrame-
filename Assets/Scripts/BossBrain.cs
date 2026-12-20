@@ -74,6 +74,7 @@ public class BossBrain : MonoBehaviour
     public Vector3 strikeSize = new Vector3(3f, 2.5f, 3f);
     public float strikeReach = 2f;
     public float knockback = 3f;
+    public int strikeDamage = 20;
 
     [Header("Parried")]
     [Tooltip("Stagger added when the player parries a strike.")] public int parryStagger = 25;
@@ -104,7 +105,7 @@ public class BossBrain : MonoBehaviour
     [Tooltip("Seconds it stays down waiting for a hit.")] public float downTime = 4f;
 
     [Header("Debug")]
-    public bool showDebug = true;
+    public bool showDebug = false;
 
     public BossCycle Cycle { get; private set; }
     public State Current { get; private set; }
@@ -197,7 +198,11 @@ public class BossBrain : MonoBehaviour
 
     void Enter(State s, float time)
     {
-        if (s is State.BackDash or State.Charge) Sfx.Play("dash_air", transform.position, 1f, 0.8f, 0.05f);   // bigger thrust, lower blast
+        if (s is State.BackDash or State.Charge)
+        {
+            Sfx.Play("dash_air", transform.position, 1f, 0.8f, 0.05f);   // bigger thrust, lower blast
+            Juice.Dust(transform.position, Vector3.zero, 18, 1.4f, new Color(0.85f, 0.92f, 1f, 0.35f));   // pressure vented all round
+        }
         Current = s; timer = time;
     }
 
@@ -303,6 +308,7 @@ public class BossBrain : MonoBehaviour
         dashVel = (Side(dir) * side + dir * Random.Range(-0.3f, 0.5f)).normalized * dashSpeed;
         timer = dashTime + dashPause;
         Sfx.Play("dash_air", transform.position, 0.8f, 1f, 0.1f);
+        Juice.Dust(transform.position, -dashVel, 10, 1.1f, new Color(0.85f, 0.92f, 1f, 0.35f));   // jet of air out the far side
     }
 
     void StartGatling()
@@ -326,6 +332,7 @@ public class BossBrain : MonoBehaviour
         BossBullet.Fire(origin, aim * bulletSpeed, bulletKnock);
         Sfx.Play("gatling_shot", origin, 0.6f, 1f, 0.08f);
         Juice.Sparks(origin, aim, ShotGlow, 2);
+        Juice.Glow(origin, Random.Range(0.6f, 0.9f) * s, ShotGlow, 0.04f);   // muzzle flash
     }
 
     static Vector3 Side(Vector3 dir) => Vector3.Cross(Vector3.up, dir);   // to the boss's right when facing dir
@@ -347,6 +354,7 @@ public class BossBrain : MonoBehaviour
             if (!p || parriedBy) return;
             if (p.TryParry()) { parriedBy = p; return; }
             p.Knock(visual.forward, knockback);
+            p.Hurt(strikeDamage);
             Sfx.Play("hurt", p.transform.position, 1f, 0.85f);
             Juice.Impact(0.12f, 0.8f);
             Juice.ScreenFlash(new Color(1f, 0.1f, 0.05f, 0.35f), 0.25f);   // the player got hit

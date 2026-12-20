@@ -71,11 +71,16 @@ public class PlayerMovement : MonoBehaviour
     [Tooltip("Seconds after the press in which an incoming strike is parried.")] public float parryWindow = 0.2f;
     [Tooltip("Seconds before another parry can be tried after a miss.")] public float parryCooldown = 0.6f;
 
+    [Header("Health")]
+    public int maxHp = 100;
+
     [Header("Debug")]
-    public bool showDebug = true;       // F1 toggles
+    public bool showDebug = false;      // F1 toggles
     public bool logStateChanges = true;
 
     public State CurrentState { get; private set; }
+    public int Hp { get; private set; }
+    public bool Dead { get; private set; }
 
     CharacterController cc;
     Transform visual;
@@ -102,6 +107,8 @@ public class PlayerMovement : MonoBehaviour
     void Awake()
     {
         cc = GetComponent<CharacterController>();
+        Hp = maxHp;
+        if (!FindAnyObjectByType<Hud>()) new GameObject("HUD").AddComponent<Hud>();
         anim = GetComponentInChildren<Animator>();
         combo = new AttackCombo(comboRecovery, comboWindow);
         if (anim) anim.SetLayerWeight(1, 1f);   // its idle state is empty, so the base layer shows through
@@ -139,6 +146,18 @@ public class PlayerMovement : MonoBehaviour
         var kb = Keyboard.current;
         var gp = Gamepad.current;
         if (kb != null && kb.f1Key.wasPressedThisFrame) showDebug = !showDebug;
+        if (Dead)
+        {
+            // down: no control, just fall; R / gamepad A reloads the scene
+            vVel = cc.isGrounded ? -2f : vVel + gravity * Time.unscaledDeltaTime;
+            cc.Move(Vector3.up * vVel * Time.unscaledDeltaTime);
+            if ((kb != null && kb.rKey.wasPressedThisFrame) || (gp != null && gp.buttonSouth.wasPressedThisFrame))
+            {
+                Time.timeScale = 1f; Time.fixedDeltaTime = 0.02f;
+                UnityEngine.SceneManagement.SceneManager.LoadScene(gameObject.scene.name);
+            }
+            return;
+        }
 
         // --- input ---
         rawInput = Vector2.zero;
@@ -168,7 +187,7 @@ public class PlayerMovement : MonoBehaviour
         else coyote -= Time.deltaTime;
         dodgeCd -= Time.deltaTime;
         // landing thump after a real fall (the slam has its own sound); the threshold skips isGrounded flicker on slopes
-        if (grounded) { if (airTime > 0.2f && !diving) Sfx.Play("land", transform.position, Mathf.Clamp(airTime, 0.4f, 1f)); airTime = 0f; }
+        if (grounded) { if (airTime > 0.2f && !diving) { Sfx.Play("land", transform.position, Mathf.Clamp(airTime, 0.4f, 1f)); Juice.Dust(transform.position, Vector3.zero, Mathf.RoundToInt(Mathf.Lerp(5f, 14f, airTime)), 0.7f); } airTime = 0f; }
         else airTime += Time.deltaTime;
         if (grounded && diving) { diving = false; Slam(); }
         if (grounded && inCombo) { inCombo = false; AirCombo.Shared.Reset(); }   // landed: the air combo ends
@@ -183,6 +202,8 @@ public class PlayerMovement : MonoBehaviour
             dodgeCd = dodgeTime + dodgeCooldown;
             combo.Reset();   // dodging cancels the chain and any buffered click
             Sfx.Play("dodge", transform.position);
+            if (grounded) Juice.Dust(transform.position, -dodgeDir, 8, 0.8f);
+            Juice.Sparks(transform.position + Vector3.up, -dodgeDir, new Color(0.85f, 0.92f, 1f, 0.35f), 6);   // a rush of air off the body
             if (anim)
             {
                 // unlocked, the body turns into the dash, so it is always a forward dodge; locked on, it keeps facing the target
@@ -225,8 +246,8 @@ public class PlayerMovement : MonoBehaviour
             if (jumpPressed)
             {
                 // right after a slam: jump up to the launched enemies and start the air combo
-                if (grounded && Time.time < followUntil) { vVel = Mathf.Sqrt(launchHeight * -2f * gravity); coyote = 0f; followUntil = 0f; inCombo = true; if (anim) anim.CrossFadeInFixedTime("Jump", 0.08f, 0); Sfx.Play("jump", transform.position, 1f, 0.8f); Sfx.Play("jump_air", transform.position); }
-                else if (coyote > 0f) { vVel = Mathf.Sqrt(jumpHeight * -2f * gravity); coyote = 0f; Sfx.Play("jump", transform.position); }
+                if (grounded && Time.time < followUntil) { vVel = Mathf.Sqrt(launchHeight * -2f * gravity); coyote = 0f; followUntil = 0f; inCombo = true; Juice.Dust(transform.position, Vector3.zero, 10, 0.8f); if (anim) anim.CrossFadeInFixedTime("Jump", 0.08f, 0); Sfx.Play("jump", transform.position, 1f, 0.8f); Sfx.Play("jump_air", transform.position); }
+                else if (coyote > 0f) { vVel = Mathf.Sqrt(jumpHeight * -2f * gravity); coyote = 0f; Sfx.Play("jump", transform.position); Juice.Dust(transform.position, Vector3.zero, 5, 0.5f); }
                 else if (airJumpsLeft > 0) { vVel = Mathf.Sqrt(jumpHeight * -2f * gravity); airJumpsLeft--; Sfx.Play("jump_air", transform.position); }
             }
             if (inCombo && vVel <= 0f && AirCombo.Shared.Active) vVel = 0f;   // hang with the enemies while hitting
@@ -394,6 +415,8 @@ public class PlayerMovement : MonoBehaviour
             Juice.ComboHit();
         }
         Juice.Sparks(transform.position, Vector3.up, Color.white, 10);
+        Juice.Shockwave(transform.position, 3.5f, new Color(0.45f, 0.4f, 0.35f, 0.8f));
+        Juice.Dust(transform.position, Vector3.zero, 16, 1.1f);
         Sfx.Play("slam", transform.position);
         Juice.Impact(0.08f, 0.8f);
         Juice.FovKick(8f);
@@ -401,6 +424,10 @@ public class PlayerMovement : MonoBehaviour
         {
             Dropping = false;
             for (int i = 0; i < 8; i++) Juice.Sparks(transform.position + Vector3.up * 0.2f, Quaternion.Euler(0f, i * 45f, 0f) * new Vector3(0f, 0.3f, 1f), Color.white, 6);
+            Juice.Shockwave(transform.position, 8f, new Color(0.4f, 0.36f, 0.32f, 0.85f), 0.5f);
+            Juice.Shockwave(transform.position, 4.5f, new Color(1f, 0.6f, 0.25f, 0.9f), 0.3f);
+            Juice.Dust(transform.position, Vector3.zero, 36, 1.8f);
+            Juice.Glow(transform.position + Vector3.up * 0.5f, 4f, Color.white, 0.12f);
             Sfx.Play("slam", transform.position, 1f, 0.7f);
             Sfx.Play("land", transform.position, 1f, 0.5f);
             Juice.Impact(0.15f, 1.6f);
@@ -444,10 +471,28 @@ public class PlayerMovement : MonoBehaviour
         if (logStateChanges) Debug.Log($"[Player] air launch '{best.name}'", this);
     }
 
+    /// Takes damage from an enemy hit; at 0 the player goes down (Hud shows GAME OVER, R restarts).
+    public void Hurt(int damage)
+    {
+        if (Dead || damage <= 0) return;
+        Hp = Mathf.Max(0, Hp - damage);
+        if (Hp > 0) return;
+        Dead = true;
+        Vector3 away = knockVel.sqrMagnitude > 0.01f ? knockVel.normalized : -visual.forward;   // callers Knock right before Hurt
+        hVel = knockVel = Vector3.zero;
+        if (visual != transform) Ragdoll.Spawn(visual, away * 4f + Vector3.up * 2f, 600f);   // thrown limp off the hit; the R reload clears it
+        Sfx.Play("death", transform.position, 1f, 0.8f);
+        Juice.Impact(0.2f, 1.2f);
+        Juice.SlowMo(0.25f, 1.5f);
+        Juice.ScreenFlash(new Color(0.6f, 0f, 0f, 0.6f), 0.6f);
+        if (logStateChanges) Debug.Log("[Player] DOWN", this);
+    }
+
     /// Shoves the player along dir so it slides about distance metres and eases to a stop.
     /// flinch = false: no hit-reaction clip (rapid fire would restart it every round and freeze the run).
     public void Knock(Vector3 dir, float distance, bool flinch = true)
     {
+        if (Dead) return;   // the body is a ragdoll now
         dir = Vector3.ProjectOnPlane(dir, Vector3.up).normalized;
         knockVel = dir * Mathf.Sqrt(2f * knockDecay * Mathf.Max(0f, distance));   // v^2 = 2*a*d
         combo?.Reset();   // getting hit breaks the chain

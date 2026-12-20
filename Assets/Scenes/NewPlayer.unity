@@ -524,7 +524,7 @@ MonoBehaviour:
   bossPrefab: {fileID: 8787551896213403357, guid: abb8b050e006f7640a1f50fd3269b2a4, type: 3}
   bossHp: 300
   bossScale: 2
-  showDebug: 1
+  showDebug: 0
 --- !u!1 &2096753076
 GameObject:
   m_ObjectHideFlags: 0

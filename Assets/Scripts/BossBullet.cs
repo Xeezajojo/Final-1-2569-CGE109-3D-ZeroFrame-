@@ -5,6 +5,7 @@ using UnityEngine;
 public class BossBullet : MonoBehaviour
 {
     const float Radius = 0.6f, Life = 3f;
+    const int Damage = 2;   // per round: ~28/s at full stream, so standing in it for the whole burst nearly kills
     static Material mat;
 
     Vector3 vel;
@@ -22,6 +23,11 @@ public class BossBullet : MonoBehaviour
         var r = go.GetComponent<Renderer>();
         r.sharedMaterial = mat;
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        var tr = go.AddComponent<TrailRenderer>();   // tracer streak
+        tr.sharedMaterial = mat;
+        tr.time = 0.07f;
+        tr.widthCurve = AnimationCurve.Linear(0f, 0.22f, 1f, 0f);
+        tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         var b = go.AddComponent<BossBullet>();
         b.vel = velocity; b.knock = knock;
         b.player = FindAnyObjectByType<PlayerMovement>();
@@ -41,6 +47,7 @@ public class BossBullet : MonoBehaviour
 
         Vector3 push = Vector3.ProjectOnPlane(vel, Vector3.up).normalized;
         player.Knock(push, knock, flinch: false);
+        player.Hurt(Damage);
         // Gatling rate: light per-round feedback, no hitstop (a stream of freezes would stutter)
         Sfx.Play("hit", p, 0.5f, 1.5f, 0.15f);
         Juice.Impact(0f, 0.15f);

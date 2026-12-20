@@ -18,6 +18,7 @@ public static class Ragdoll
     public static void Spawn(Transform model, Vector3 push, float life = 6f)
     {
         model.SetParent(null, true);
+        foreach (var a in model.GetComponentsInChildren<Animator>()) a.enabled = false;   // else it keeps posing the bones over the physics
         foreach (var r in model.GetComponentsInChildren<Renderer>())
         {
             r.SetPropertyBlock(null);   // drop any hit-flash tint

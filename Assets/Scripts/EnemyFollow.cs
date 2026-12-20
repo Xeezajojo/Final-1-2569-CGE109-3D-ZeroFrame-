@@ -23,6 +23,8 @@ public class EnemyFollow : MonoBehaviour
     [Tooltip("Pause after a swing (no glow) before the next swing's startup.")] public float comboGap = 0.2f;
     public Vector3 attackSize = new Vector3(1.8f, 2f, 2f);
     public float attackKnock = 2f;
+    public int attackDamage = 8;
+    public int finisherDamage = 15;
     [Tooltip("Seconds stunned after the player parries this enemy.")] public float parriedStun = 1.5f;
 
     [Header("Health")]
@@ -59,7 +61,7 @@ public class EnemyFollow : MonoBehaviour
     [Tooltip("Child model. Empty = first child.")] public Transform model;
 
     [Header("Debug")]
-    public bool showDebug = true;
+    public bool showDebug = false;
 
     CharacterController cc;
     Transform visual;
@@ -123,6 +125,7 @@ public class EnemyFollow : MonoBehaviour
     {
         Vector3 c = transform.position + Vector3.up * cc.height * 0.5f * transform.localScale.y;
         Juice.Blood(c, Vector3.up, boss ? 6f : 2.5f);
+        Juice.Dust(transform.position, Vector3.zero, boss ? 24 : 10, boss ? 1.6f : 1f);   // the body hits the floor
         Sfx.Play("death", c, boss ? 1f : 0.7f, boss ? 0.7f : 1f);
         Juice.Impact(boss ? 0.25f : 0.08f, boss ? 1f : 0.35f);
         Juice.SlowMo(boss ? 0.15f : 0.35f, boss ? 1.5f : 0.2f);   // a beat of slow motion on every kill
@@ -270,6 +273,7 @@ public class EnemyFollow : MonoBehaviour
             if (!p || parriedBy) return;
             if (p.TryParry()) { parriedBy = p; return; }
             p.Knock(visual.forward, knock);
+            p.Hurt(finisher ? finisherDamage : attackDamage);
             Sfx.Play("hurt", p.transform.position, finisher ? 1f : 0.75f);
             Juice.Impact(finisher ? 0.1f : 0.04f, finisher ? 0.6f : 0.25f);
             Juice.ScreenFlash(new Color(1f, 0.1f, 0.05f, 0.25f), 0.15f);   // the player got hit

@@ -26,7 +26,7 @@ public class ArcaneFocus : MonoBehaviour
     public float stickSpeed = 900f;               // virtual cursor speed on the right stick (px/s)
 
     [Header("Debug")]
-    public bool showDebug = true;
+    public bool showDebug = false;
 
     public float Mana { get; private set; }
 
@@ -298,7 +298,8 @@ public class ArcaneFocus : MonoBehaviour
         if (Time.unscaledTime < flashUntil) Line(lastA, lastB, new Color(0.9f, 0.05f, 0.05f), 5f);
         Vector2 g = new Vector2(cursor.x, Screen.height - cursor.y);
         GUI.DrawTexture(new Rect(g.x - 4, g.y - 4, 8, 8), Texture2D.whiteTexture);
-        GUI.Label(new Rect(Screen.width / 2 - 80, 20, 200, 24), "ARCANE FOCUS - drag & release to cut");
+        Hud.Text(new Rect(0, 24, Screen.width, 50), "ARCANE FOCUS", 40, new Color(1f, 0.25f, 0.2f));
+        Hud.Text(new Rect(0, 66, Screen.width, 30), "DRAG & RELEASE TO CUT", 22, new Color(1f, 1f, 1f, 0.8f));
     }
 
     static void Line(Vector2 a, Vector2 b, Color col, float w)

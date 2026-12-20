@@ -38,7 +38,7 @@ public class EnemySpawner : MonoBehaviour
     public float bossScale = 2f;
 
     [Header("Debug")]
-    public bool showDebug = true;
+    public bool showDebug = false;
 
     readonly List<EnemyFollow> alive = new List<EnemyFollow>();
     PlayerMovement player;
@@ -143,6 +143,8 @@ public class EnemySpawner : MonoBehaviour
     {
         GameObject prefab = boss ? bossPrefab : enemyPrefab;
         GameObject go = prefab ? Instantiate(prefab, p, Quaternion.identity) : BuildPlaceholder(p);
+        Juice.Shockwave(p, boss ? 6f : 2.5f, boss ? new Color(0.9f, 0.15f, 0.1f, 0.9f) : new Color(0.45f, 0.4f, 0.35f, 0.8f), 0.45f);   // arrival burst
+        Juice.Dust(p, Vector3.zero, boss ? 30 : 12, boss ? 1.8f : 1f);
         var e = go.GetComponent<EnemyFollow>();
         if (!e) { Debug.LogWarning("[Spawner] enemy prefab has no EnemyFollow", this); Destroy(go); return null; }
         if (boss)

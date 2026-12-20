@@ -120,12 +120,43 @@ S.land = () => { const o = buf(0.35);
 // a wet droplet: a short bubbly blip falling in pitch plus a tick of splash
 const plip = (f, g) => add(add(buf(0.06), tone(0.04, sweep(f, f * 0.45), E(0.05, 2.5)), 0, 0.5 * g), noise(0.025, 'bp', () => f * 3, 1.2, E(0.05, 3)), 0, 0.6 * g);
 // blood splatter: a wet squish, then droplets raining down; three takes
-[[2600, 7], [2200, 9], [3000, 6]].forEach(([c, drops], k) => S['blood_' + (k + 1)] = () => {
-  const o = buf(0.5);
+// the old take still runs first only to advance the shared noise seed, so every sound after it stays the same
+const oldBlood = (c, drops) => { const o = buf(0.5);
   add(o, noise(0.16, 'lp', sweep(c, 350), 1.4, E(0.04, 1.8)), 0, 0.9);
-  add(o, noise(0.1, 'bp', sweep(1400, 600), 3, E(0.02, 2)), 0.005, 0.4);   // the gurgle
+  add(o, noise(0.1, 'bp', sweep(1400, 600), 3, E(0.02, 2)), 0.005, 0.4);
   for (let d = 0; d < drops; d++) add(o, plip(700 + rnd() * 900, 0.4 + Math.abs(rnd()) * 0.6), 0.05 + Math.abs(rnd()) * 0.35);
-  return o; });
+  return o; };
+// liquid is bubbles: each one rings as a sine whose pitch RISES as it closes (a falling blip reads as a laser, not water);
+// small bubbles are high and die fast. Own RNG so this block never shifts the shared seed.
+let wseed = 4242; const wr = () => (wseed = (wseed * 1664525 + 1013904223) >>> 0) / 4294967296;
+function bubble(f, g) {
+  const d = Math.min(0.03, 14 / f), o = buf(d * 5); let ph = 0;
+  for (let i = 0; i < o.length; i++) { const t = i / SR; ph += TAU * f * (1 + 0.6 * Math.min(1, t / (d * 3))) / SR; o[i] = Math.sin(ph) * g * Math.exp(-t / d) * Math.min(1, t * 4000); }
+  return o;
+}
+// lowpassed noise whose level wobbles at random: the slosh of a thick liquid
+function slosh(dur, cut, g) {
+  const x = noise(dur, 'lp', cut, 0.9, E(0.05, 1.6)); let m = 0.5, target = 0.5;
+  for (let i = 0; i < x.length; i++) { if (i % 300 === 0) target = 0.15 + wr() * 0.85; m += (target - m) * 0.02; x[i] *= m * g; }
+  return x;
+}
+// blood: a wet slap, a gush of sloshing liquid full of bubbles that thins out, then a few drips; three takes
+[[2600, 7, 38], [2200, 9, 30], [3000, 6, 46]].forEach(([c, drops, n], k) => S['blood_' + (k + 1)] = () => {
+  oldBlood(c, drops); const keep = seed;   // noise() below draws from the shared seed: put it back after
+  const o = buf(0.7);
+  add(o, noise(0.05, 'lp', sweep(c, 500), 1.2, E(0.03, 2.2)), 0, 0.7);          // slap
+  add(o, slosh(0.32, sweep(1800, 380, 0.7), 1), 0.01, 0.75);                    // gush
+  for (let b = 0; b < n; b++) {                                                 // bubbles, densest at the start
+    const t = 0.005 + Math.pow(wr(), 1.8) * 0.33, f = 450 * Math.pow(6, wr());
+    add(o, bubble(f, 0.15 + wr() * 0.35), t);
+  }
+  for (let d = 0; d < 3 + k; d++) {                                             // drips falling back
+    const t = 0.3 + wr() * 0.3, f = 900 + wr() * 1400;
+    add(o, bubble(f, 0.35 + wr() * 0.2), t);
+    add(o, noise(0.012, 'bp', () => f * 2.5, 1.5, E(0.05, 3)), t, 0.25);
+  }
+  seed = keep;
+  return sat(o, 1.3); });
 // a severed piece hitting the ground: a fleshy thump + a wet slap + a few drips; three takes
 [[120, 900], [100, 750], [140, 1100]].forEach(([f, c], k) => S['piece_' + (k + 1)] = () => {
   const o = buf(0.4);
@@ -180,7 +211,7 @@ function wav(file, x, peak) {
 // peak per sound: whooshes sit under the impacts
 const PEAK = { swing: 0.55, swing_heavy: 0.7, dodge: 0.4, focus_enter: 0.7, focus_exit: 0.5,
   step_1: 0.35, step_2: 0.35, step_3: 0.35, step_4: 0.35, jump: 0.45, jump_air: 0.4, land: 0.6,
-  blood_1: 0.5, blood_2: 0.5, blood_3: 0.5, piece_1: 0.6, piece_2: 0.6, piece_3: 0.6,
+  blood_1: 0.35, blood_2: 0.35, blood_3: 0.35, piece_1: 0.6, piece_2: 0.6, piece_3: 0.6,
   dash_air: 0.7, gatling_spin: 0.7, gatling_shot: 0.55, fall_wind: 0.6 };
 const out = process.argv[2]; fs.mkdirSync(out, { recursive: true });
 for (const k of Object.keys(S)) { const x = S[k](); wav(path.join(out, k + '.wav'), x, PEAK[k] || 0.9); console.log(k.padEnd(12), (x.length / SR).toFixed(2) + 's'); }
