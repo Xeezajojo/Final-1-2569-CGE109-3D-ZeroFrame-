@@ -18,6 +18,7 @@ public class ArcaneFocus : MonoBehaviour
     [Header("Cut")]
     [Tooltip("How close (screen pixels) the line must pass to an enemy's body to cut it.")] public float cutTolerance = 45f;
     public float minCutLength = 30f;
+    [Tooltip("Blade reach (m, flat distance from the player). Enemies and pieces farther away are not cut.")] public float maxRange = 4f;
     [Range(0f, 1f)] public float weakHp = 0.3f;   // HP at or below this fraction counts as weak
     public int sliceDamage = 10;
     [Tooltip("Max degrees the body turns toward the direction of a cut.")] public float faceTurn = 35f;
@@ -117,7 +118,7 @@ public class ArcaneFocus : MonoBehaviour
         foreach (var p in FindObjectsByType<SlicePiece>())
         {
             var r = p.GetComponent<MeshRenderer>(); var mf = p.GetComponent<MeshFilter>();
-            if (!r || !mf.sharedMesh || !HitsPoint(cam, r.bounds.center, a, b) || !Crosses(plane, r.bounds)) continue;
+            if (!r || !mf.sharedMesh || !InReach(r.bounds.center) || !HitsPoint(cam, r.bounds.center, a, b) || !Crosses(plane, r.bounds)) continue;
             cut++;
             Bleed(r.bounds.center, plane, 0.6f);   // re-cutting a piece
             MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
@@ -125,7 +126,7 @@ public class ArcaneFocus : MonoBehaviour
         }
         foreach (var e in FindObjectsByType<EnemyFollow>(FindObjectsSortMode.None))
         {
-            if (!HitsBody(cam, e.transform.position, a, b)) continue;
+            if (!InReach(e.transform.position) || !HitsBody(cam, e.transform.position, a, b)) continue;
             cut++;
             bool weak = e.IsStunned || e.HpRatio <= weakHp;
             bool severed = weak && e.CanSever && Sever(e, plane);
@@ -184,6 +185,8 @@ public class ArcaneFocus : MonoBehaviour
     }
 
     // The line cuts an enemy if it passes near its feet, chest or head on screen.
+    bool InReach(Vector3 p) => Vector3.ProjectOnPlane(p - transform.position, Vector3.up).sqrMagnitude <= maxRange * maxRange;
+
     bool HitsBody(Camera cam, Vector3 pos, Vector2 a, Vector2 b)
     {
         foreach (float h in new[] { 0.1f, 0.9f, 1.7f })

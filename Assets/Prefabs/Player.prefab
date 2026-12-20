@@ -117,6 +117,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 885533659051567949}
+  - component: {fileID: 5487775326928303806}
   m_Layer: 0
   m_Name: Model
   m_TagString: Untagged
@@ -140,6 +141,23 @@ Transform:
   - {fileID: 7918113524763575313}
   m_Father: {fileID: 1011534926425081529}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &5487775326928303806
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8630694306430877833}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ef6e4a06e7861164f849293a41fb121a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Game::CoatSway
+  spring: 150
+  damping: 9
+  gravity: {x: 0, y: -3, z: 0}
+  wind: 5
+  legRadius: 0.11
 --- !u!1001 &7667505019889034234
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -170,7 +188,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 6f1acd01b4022a94f9e3d4c6a845c284, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 0.03983824
+      value: -0.090161756
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 6f1acd01b4022a94f9e3d4c6a845c284, type: 3}
       propertyPath: m_LocalPosition.z
