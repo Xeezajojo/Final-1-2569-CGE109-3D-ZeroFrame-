@@ -44,6 +44,19 @@ public class PlayerMovement : MonoBehaviour
     public Vector3 heavySize = new Vector3(2.5f, 2f, 3f);
     public float heavyReach = 2f;
 
+    [Header("Attack Juice")]
+    public float lunge = 0.35f;          // metres stepped forward on each swing
+    public float knockLight = 5f;        // enemy knockback speed (m/s)
+    public float knockHeavy = 11f;
+
+    [Header("Air Combo")]
+    public float diveSpeed = 28f;        // jump + heavy: plunge straight down
+    public float slamRadius = 3.5f;      // enemies this close to the landing go up
+    public int slamDamage = 10;
+    public float launchHeight = 4f;
+    [Tooltip("Seconds after a slam in which Jump follows the enemies up.")] public float followWindow = 1.5f;
+    [Tooltip("Heavy in the air launches the nearest grounded enemy within this range.")] public float airLaunchRange = 8f;
+
     [Header("Debug")]
     public bool showDebug = true;       // F1 toggles
     public bool logStateChanges = true;
@@ -55,9 +68,13 @@ public class PlayerMovement : MonoBehaviour
     Vector3 hVel;            // horizontal velocity
     float vVel;              // vertical velocity
     float coyote, dodgeTimer, dodgeCd, attackCd, heavyTimer;
+    bool diving, inCombo;    // plunging toward a slam / up in an air combo
+    float followUntil;       // super jump allowed until this time (after a slam)
     int airJumpsLeft;
     Vector3 dodgeDir;
-    Vector2 rawInput;
+    Vector2 rawInput, smoothInput;
+    Vector3 heading;         // flat direction the body is moving/facing; turns smoothly
+    [HideInInspector] public Vector3 focusFace;   // set by ArcaneFocus: lean toward the latest cut
     LockOn lockOn;
 
     void Awake()
@@ -68,6 +85,7 @@ public class PlayerMovement : MonoBehaviour
         if (!GetComponent<ArcaneFocus>()) gameObject.AddComponent<ArcaneFocus>();
         if (!model && transform.childCount > 0) model = transform.GetChild(0);
         visual = model ? model : transform;
+        heading = Vector3.ProjectOnPlane(visual.forward, Vector3.up).normalized;
 
         // Collider must live on this object, not on the model.
         foreach (var c in GetComponentsInChildren<Collider>())
@@ -92,6 +110,8 @@ public class PlayerMovement : MonoBehaviour
         if (gp != null && gp.leftStick.ReadValue().sqrMagnitude > rawInput.sqrMagnitude)
             rawInput = gp.leftStick.ReadValue();
         rawInput = Vector2.ClampMagnitude(rawInput, 1f);
+        // keyboard keys are on/off; easing them stops the path from jerking on each key change
+        smoothInput = Vector2.MoveTowards(smoothInput, rawInput, 10f * Time.deltaTime);
 
         bool runHeld = (kb != null && kb.leftShiftKey.isPressed) || (gp != null && gp.leftShoulder.isPressed);
         bool jumpPressed = (kb != null && kb.spaceKey.wasPressedThisFrame) || (gp != null && gp.buttonSouth.wasPressedThisFrame);
@@ -101,22 +121,31 @@ public class PlayerMovement : MonoBehaviour
         Transform cam = Camera.main ? Camera.main.transform : null;
         Vector3 fwd = cam ? Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized : Vector3.forward;
         Vector3 right = cam ? Vector3.ProjectOnPlane(cam.right, Vector3.up).normalized : Vector3.right;
-        Vector3 wish = fwd * rawInput.y + right * rawInput.x;
+        Vector3 wish = fwd * smoothInput.y + right * smoothInput.x;
 
         bool grounded = cc.isGrounded;
         if (grounded) { coyote = coyoteTime; airJumpsLeft = maxAirJumps; if (vVel < 0) vVel = -2f; }
         else coyote -= Time.deltaTime;
         dodgeCd -= Time.deltaTime;
+        if (grounded && diving) { diving = false; Slam(); }
+        if (grounded && inCombo) { inCombo = false; AirCombo.Shared.Reset(); }   // landed: the air combo ends
+        AirCombo.Shared.Tick(Time.deltaTime);
 
         // --- dodge ---
         if (dodgePressed && dodgeCd <= 0f && dodgeTimer <= 0f)
         {
             dodgeDir = wish.sqrMagnitude > 0.01f ? wish.normalized : visual.forward;
+            heading = Vector3.ProjectOnPlane(dodgeDir, Vector3.up).normalized;
             dodgeTimer = dodgeTime;
             dodgeCd = dodgeTime + dodgeCooldown;
         }
 
-        if (dodgeTimer > 0f)
+        if (diving)
+        {
+            hVel = Vector3.zero;
+            vVel = -diveSpeed;
+        }
+        else if (dodgeTimer > 0f)
         {
             dodgeTimer -= Time.deltaTime;
             hVel = dodgeDir * dodgeSpeed;
@@ -126,26 +155,41 @@ public class PlayerMovement : MonoBehaviour
         {
             // --- horizontal ---
             float top = runHeld ? ninjaRunSpeed : walkSpeed;
-            Vector3 target = wish * top;
             float rate = (wish.sqrMagnitude > 0.01f ? acceleration : deceleration) * (grounded ? 1f : airControl);
-            hVel = Vector3.MoveTowards(hVel, target, rate * Time.deltaTime);
+            if (lockOn.Target || wish.sqrMagnitude < 0.01f)
+            {
+                hVel = Vector3.MoveTowards(hVel, wish * top, rate * Time.deltaTime);
+                if (lockOn.Target && hVel.sqrMagnitude > 0.01f) heading = hVel.normalized;
+            }
+            else
+            {
+                // curved turning: the heading bends toward the input at turnSpeed deg/s, so the path arcs before a corner
+                heading = Vector3.RotateTowards(heading, wish.normalized, turnSpeed * Mathf.Deg2Rad * Time.deltaTime, 0f);
+                hVel = heading * Mathf.MoveTowards(hVel.magnitude, top, rate * Time.deltaTime);
+            }
 
             // --- jump / gravity ---
             if (jumpPressed)
             {
-                if (coyote > 0f) { vVel = Mathf.Sqrt(jumpHeight * -2f * gravity); coyote = 0f; }
+                // right after a slam: jump up to the launched enemies and start the air combo
+                if (grounded && Time.time < followUntil) { vVel = Mathf.Sqrt(launchHeight * -2f * gravity); coyote = 0f; followUntil = 0f; inCombo = true; }
+                else if (coyote > 0f) { vVel = Mathf.Sqrt(jumpHeight * -2f * gravity); coyote = 0f; }
                 else if (airJumpsLeft > 0) { vVel = Mathf.Sqrt(jumpHeight * -2f * gravity); airJumpsLeft--; }
             }
-            vVel += gravity * Time.deltaTime;
+            if (inCombo && vVel <= 0f && AirCombo.Shared.Active) vVel = 0f;   // hang with the enemies while hitting
+            else vVel += gravity * Time.deltaTime;
         }
 
         cc.Move((hVel + Vector3.up * vVel) * Time.deltaTime);
 
         // face movement direction; face the locked target only when not Ninja Running
-        Vector3 face = hVel; face.y = 0;
+        Vector3 face = heading;
         if (lockOn.Target && !runHeld) { face = lockOn.AimPoint - transform.position; face.y = 0; face.Normalize(); }
-        if (face.sqrMagnitude > 0.25f)
-            visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(face), turnSpeed * Time.deltaTime);
+        // in Focus, turn toward the latest cut in real time (scaled time is nearly frozen there)
+        bool focusTurn = ArcaneFocus.Active && focusFace != Vector3.zero;
+        if (focusTurn) face = heading = focusFace;
+        visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(face),
+            turnSpeed * (focusTurn ? Time.unscaledDeltaTime * 2f : Time.deltaTime));
 
         // --- attack: light = left mouse / gamepad X, heavy = right mouse / gamepad Y ---
         attackCd -= Time.deltaTime;
@@ -153,7 +197,14 @@ public class PlayerMovement : MonoBehaviour
         bool lightPressed = (ms != null && ms.leftButton.wasPressedThisFrame) || (gp != null && gp.buttonWest.wasPressedThisFrame);
         bool heavyPressed = (ms != null && ms.rightButton.wasPressedThisFrame) || (gp != null && gp.buttonNorth.wasPressedThisFrame);
         // in Arcane Focus the mouse button is the cut, not an attack
-        if (!ArcaneFocus.Active && attackCd <= 0f && (lightPressed || heavyPressed)) Attack(heavyPressed && !lightPressed);
+        if (!ArcaneFocus.Active && !diving && attackCd <= 0f && (lightPressed || heavyPressed))
+        {
+            bool heavy = heavyPressed && !lightPressed;
+            // heavy in the air: launch the next enemy mid-combo, otherwise plunge down into a slam
+            if (heavy && !grounded && inCombo) AirLaunch();
+            else if (heavy && !grounded) { diving = true; attackCd = heavyCooldown; }
+            else Attack(heavy);
+        }
         if (heavyTimer > 0f && (heavyTimer -= Time.deltaTime) <= 0f) Strike(heavyDamage, heavySize, heavyReach, "heavy");
 
         // --- state ---
@@ -185,13 +236,99 @@ public class PlayerMovement : MonoBehaviour
 
     void Strike(int damage, Vector3 size, float reach, string kind)
     {
+        bool heavy = kind == "heavy";
+        cc.Move(visual.forward * (heavy ? lunge * 1.6f : lunge));
         Vector3 center = transform.position + Vector3.up + visual.forward * reach;
+        Juice.SlashArc(transform.position + Vector3.up * 1.1f + visual.forward * 0.4f, visual.rotation, reach + 0.6f,
+                       heavy ? new Color(0.85f, 0.9f, 1f) : new Color(1f, 1f, 1f, 0.8f), heavy ? 0.35f : 0.18f);
+        bool landed = false;
         int n = HitboxService.Check(center, size, visual.rotation, hit =>
         {
             var e = hit.GetComponentInParent<EnemyFollow>();
-            if (e) e.TakeHit(damage);
+            if (!e) return;
+            e.TakeHit(damage);
+            e.Knock(visual.forward * (e.Airborne ? 1f : heavy ? knockHeavy : knockLight));   // juggled enemies stay in reach
+            Vector3 at = hit.ClosestPoint(transform.position + Vector3.up);
+            Juice.Blood(at, visual.forward, heavy ? 1.6f : 0.7f);
+            Juice.Sparks(at, visual.forward, Color.white, heavy ? 6 : 3);   // a little blade glint on top
+            Juice.ComboHit();
+            landed = true;
         }, ignore: transform);
+        if (landed)
+        {
+            if (inCombo) AirCombo.Shared.Hit();   // every air hit keeps everyone hanging
+            Juice.Impact(heavy ? 0.1f : 0.05f, heavy ? 0.5f : 0.2f);
+            Juice.FovKick(heavy ? 6f : 1.5f);
+            if (heavy) Juice.ScreenFlash(new Color(1f, 1f, 1f, 0.25f), 0.12f);
+        }
         if (logStateChanges) Debug.Log($"[Player] {kind} attack, hit {n}", this);
+    }
+
+    /// Landing of a dive: enemies around go up; Jump within followWindow follows them.
+    void Slam()
+    {
+        AirCombo.Shared.Reset();
+        int up = 0;
+        if (AirCombo.Shared.TryLaunch(0))   // the slam counts as one launch, however many it throws
+            foreach (var e in FindObjectsByType<EnemyFollow>(FindObjectsSortMode.None))
+            {
+                if (up >= AirCombo.Shared.maxAirborne) break;
+                if (e.Airborne || !e.CanLaunch || Vector3.Distance(e.transform.position, transform.position) > slamRadius) continue;
+                e.Launch(launchHeight);
+                e.TakeHit(slamDamage);
+                Juice.Blood(e.transform.position + Vector3.up, Vector3.up, 1f);
+                up++;
+            }
+        if (up > 0)
+        {
+            followUntil = Time.time + followWindow;
+            AirCombo.Shared.Hold(followWindow + 0.6f);   // still hanging when a late jump arrives
+            Juice.ComboHit();
+        }
+        Juice.Sparks(transform.position, Vector3.up, Color.white, 10);
+        Juice.Impact(0.08f, 0.8f);
+        Juice.FovKick(8f);
+        if (logStateChanges) Debug.Log($"[Player] slam, launched {up}", this);
+    }
+
+    /// Heavy mid-combo: the nearest grounded enemy goes up to the player's height and the player dashes over.
+    void AirLaunch()
+    {
+        attackCd = attackCooldown;
+        EnemyFollow best = null;
+        float bestD = airLaunchRange;
+        int airborne = 0;
+        foreach (var e in FindObjectsByType<EnemyFollow>(FindObjectsSortMode.None))
+        {
+            if (e.Airborne) { airborne++; continue; }
+            if (!e.CanLaunch) continue;
+            float d = Vector3.ProjectOnPlane(e.transform.position - transform.position, Vector3.up).magnitude;
+            if (d < bestD) { bestD = d; best = e; }
+        }
+        // nobody to launch (or out of launches): still swing a heavy slash at whatever hangs in front
+        if (!best || !AirCombo.Shared.TryLaunch(airborne)) { attackCd = heavyCooldown * 0.6f; Strike(heavyDamage, heavySize, heavyReach, "heavy"); return; }
+        best.Launch(transform.position.y - best.transform.position.y);
+        best.TakeHit(attackDamage);
+        Juice.Blood(best.transform.position + Vector3.up, Vector3.up, 1f);
+        // reuse the flat dodge dash to close the gap (dash also holds vVel at 0)
+        Vector3 to = Vector3.ProjectOnPlane(best.transform.position - transform.position, Vector3.up);
+        float gap = to.magnitude - 1.5f;
+        if (gap > 0.1f) { dodgeDir = to.normalized; heading = dodgeDir; dodgeTimer = gap / dodgeSpeed; }
+        Juice.SlashArc(transform.position + Vector3.up, Quaternion.LookRotation(to.sqrMagnitude > 0.01f ? to : visual.forward) * Quaternion.Euler(0f, 0f, 90f),
+                       2.2f, new Color(0.85f, 0.9f, 1f), 0.35f, 0f);
+        Juice.ComboHit();
+        Juice.Impact(0.05f, 0.3f);
+        if (logStateChanges) Debug.Log($"[Player] air launch '{best.name}'", this);
+    }
+
+    // landed on top of an enemy: slide off sideways instead of standing on its head
+    void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        if (hit.normal.y < 0.3f || !hit.collider.GetComponentInParent<EnemyFollow>()) return;
+        Vector3 away = Vector3.ProjectOnPlane(transform.position - hit.collider.bounds.center, Vector3.up);
+        if (away.sqrMagnitude < 0.01f) away = -visual.forward;
+        hVel = away.normalized * 6f;
+        if (vVel < 0f) vVel = -4f;   // keep falling: don't let the head count as solid ground
     }
 
     void OnGUI()

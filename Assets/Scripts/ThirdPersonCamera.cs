@@ -37,6 +37,6 @@ public class ThirdPersonCamera : MonoBehaviour
         currentDist = Mathf.Lerp(currentDist, ArcaneFocus.Active ? focusDistance : distance, 10f * Time.unscaledDeltaTime);
         Quaternion rot = Quaternion.Euler(pitch, yaw, 0);
         Vector3 pivot = target.position + Vector3.up * height;
-        transform.SetPositionAndRotation(pivot - rot * Vector3.forward * currentDist, rot);
+        transform.SetPositionAndRotation(pivot - rot * Vector3.forward * currentDist + Juice.ShakeOffset, rot);
     }
 }

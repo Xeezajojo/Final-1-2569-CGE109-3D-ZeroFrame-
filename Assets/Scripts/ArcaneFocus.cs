@@ -20,6 +20,7 @@ public class ArcaneFocus : MonoBehaviour
     public float minCutLength = 30f;
     [Range(0f, 1f)] public float weakHp = 0.3f;   // HP at or below this fraction counts as weak
     public int sliceDamage = 10;
+    [Tooltip("Max degrees the body turns toward the direction of a cut.")] public float faceTurn = 35f;
     public float pieceForce = 3f;                 // how hard the cut pieces fly apart
     public float stickSpeed = 900f;               // virtual cursor speed on the right stick (px/s)
 
@@ -31,6 +32,12 @@ public class ArcaneFocus : MonoBehaviour
     Vector2 cursor, start, lastA, lastB;
     bool dragging;
     float flashUntil;
+    int cutStreak;   // cuts that hit something during this Focus: each one bleeds harder
+
+    [Header("Gore")]
+    [Tooltip("Extra blood per consecutive cut in one Focus (0.3 = +30% each).")] public float bloodPerCut = 0.3f;
+    public float maxBlood = 5f;
+    float BloodLevel => Mathf.Min(maxBlood, 1f + cutStreak * bloodPerCut);
 
     void Awake() { Mana = maxMana; }
     void OnDisable() { Exit(); }
@@ -62,7 +69,8 @@ public class ArcaneFocus : MonoBehaviour
 
     void Enter()
     {
-        Active = true; dragging = false;
+        Active = true; dragging = false; cutStreak = 0;
+        var m = GetComponent<PlayerMovement>(); if (m) m.focusFace = Vector3.zero;   // no lean until the first cut
         cursor = new Vector2(Screen.width, Screen.height) * 0.5f;
         Time.timeScale = timeScale;
         Time.fixedDeltaTime = 0.02f * timeScale;
@@ -87,18 +95,58 @@ public class ArcaneFocus : MonoBehaviour
         if (!cam) return;
         // 3D cut plane: through the camera and the two ends of the line drawn on screen
         Vector3 o = cam.transform.position;
+        // the body turns a little toward where the cut went: swipe left -> lean left (up to faceTurn degrees)
+        var mover = GetComponent<PlayerMovement>();
+        if (mover)
+        {
+            Vector3 camFwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
+            float yaw = Mathf.Clamp((b.x - a.x) / Screen.width * 2f, -1f, 1f) * faceTurn;
+            mover.focusFace = Quaternion.Euler(0f, yaw, 0f) * camFwd;
+        }
         var plane = new Plane(o, o + cam.ScreenPointToRay(a).direction, o + cam.ScreenPointToRay(b).direction);
+        // same slash arc as a normal attack, swept forward inside the cut plane: from the camera it lies
+        // exactly on the drawn line, and it bulges away from the player like a real swing
+        float depth = Vector3.Distance(o, transform.position) + 1f;
+        Vector3 pa = cam.ScreenPointToRay(a).GetPoint(depth), pb = cam.ScreenPointToRay(b).GetPoint(depth);
+        Vector3 up = plane.normal, fwd = Vector3.ProjectOnPlane(cam.transform.forward, up).normalized;
+        if (Vector3.Dot(Vector3.Cross(up, fwd), pb - pa) < 0f) up = -up;   // arc runs from where the drag started
+        float radius = Mathf.Max(1.5f, Vector3.Distance(pa, pb) * 0.5f);
+        Juice.SlashArc((pa + pb) * 0.5f, Quaternion.LookRotation(fwd, up), radius, Color.white, 0.3f, 0f);
         int cut = 0;
+        // pieces first: pieces that enemies break into during this slice must not be cut in the same slice
+        foreach (var p in FindObjectsByType<SlicePiece>())
+        {
+            var r = p.GetComponent<MeshRenderer>(); var mf = p.GetComponent<MeshFilter>();
+            if (!r || !mf.sharedMesh || !HitsPoint(cam, r.bounds.center, a, b) || !Crosses(plane, r.bounds)) continue;
+            cut++;
+            Bleed(r.bounds.center, plane, 0.6f);   // re-cutting a piece
+            MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
+            Destroy(p.gameObject);
+        }
         foreach (var e in FindObjectsByType<EnemyFollow>(FindObjectsSortMode.None))
         {
             if (!HitsBody(cam, e.transform.position, a, b)) continue;
             cut++;
             bool weak = e.IsStunned || e.HpRatio <= weakHp;
-            bool severed = weak && Sever(e, plane);
+            bool severed = weak && e.CanSever && Sever(e, plane);
             Debug.Log($"[Focus] cut '{e.name}' ({(severed ? "sliced apart" : "damaged")})", this);
-            if (!severed) e.TakeHit(sliceDamage);
+            if (!severed)
+            {
+                Vector3 at = e.transform.position + Vector3.up * e.transform.localScale.y;
+                Bleed(at, plane, 1f);
+                e.TakeHit(sliceDamage);
+            }
         }
+        if (cut > 0) cutStreak++;
         Debug.Log($"[Focus] slice: {cut} enemies, mana={Mana:F0}", this);
+    }
+
+    // Blood sprays out of both faces of the cut, harder with every consecutive cut in this Focus.
+    void Bleed(Vector3 at, Plane plane, float amount)
+    {
+        float k = amount * BloodLevel;
+        Juice.Blood(at, plane.normal, k * 0.5f);
+        Juice.Blood(at, -plane.normal, k * 0.5f);
     }
 
     /// Cuts every mesh of the enemy along the plane, spawns the pieces and removes the enemy.
@@ -122,6 +170,13 @@ public class ArcaneFocus : MonoBehaviour
             var t = sm.transform;
             MeshSlicer.Spawn(baked, Matrix4x4.TRS(t.position, t.rotation, Vector3.one), sm.sharedMaterial, plane, pieceForce);
         }
+        Vector3 c = e.transform.position + Vector3.up;
+        Bleed(c, plane, 3f);   // the big spray: both sides of the cut
+        Juice.Blood(c, Vector3.up, 2f);
+        Juice.Popup(c + Vector3.up, "SEVERED", new Color(0.8f, 0.05f, 0.05f), 34);
+        Juice.ScreenFlash(new Color(0.5f, 0f, 0f, 0.35f), 0.2f);
+        Juice.Impact(0f, 0.6f);   // shake only: Focus owns time here
+        Juice.ComboHit();
         e.Kill();
         return true;
     }
@@ -135,6 +190,18 @@ public class ArcaneFocus : MonoBehaviour
             if (s.z > 0 && DistToSegment(s, a, b) <= cutTolerance) return true;
         }
         return false;
+    }
+
+    bool HitsPoint(Camera cam, Vector3 world, Vector2 a, Vector2 b)
+    {
+        Vector3 s = cam.WorldToScreenPoint(world);
+        return s.z > 0 && DistToSegment(s, a, b) <= cutTolerance;
+    }
+
+    static bool Crosses(Plane plane, Bounds bounds)
+    {
+        Vector3 an = new Vector3(Mathf.Abs(plane.normal.x), Mathf.Abs(plane.normal.y), Mathf.Abs(plane.normal.z));
+        return Mathf.Abs(plane.GetDistanceToPoint(bounds.center)) <= Vector3.Dot(an, bounds.extents);
     }
 
     static float DistToSegment(Vector2 p, Vector2 a, Vector2 b)
@@ -151,12 +218,12 @@ public class ArcaneFocus : MonoBehaviour
         if (!Active) return;
 
         var c = GUI.color;
-        GUI.color = new Color(0.45f, 0.1f, 0.8f, 0.18f); // purple tint
+        GUI.color = new Color(0.08f, 0f, 0f, 0.35f); // dark blood-red dim
         GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
         GUI.color = c;
 
         if (dragging) Line(start, cursor, Color.white, 3f);
-        if (Time.unscaledTime < flashUntil) Line(lastA, lastB, new Color(1f, 0.3f, 1f), 5f);
+        if (Time.unscaledTime < flashUntil) Line(lastA, lastB, new Color(0.9f, 0.05f, 0.05f), 5f);
         Vector2 g = new Vector2(cursor.x, Screen.height - cursor.y);
         GUI.DrawTexture(new Rect(g.x - 4, g.y - 4, 8, 8), Texture2D.whiteTexture);
         GUI.Label(new Rect(Screen.width / 2 - 80, 20, 200, 24), "ARCANE FOCUS - drag & release to cut");
