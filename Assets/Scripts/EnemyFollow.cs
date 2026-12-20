@@ -115,6 +115,7 @@ public class EnemyFollow : MonoBehaviour
     {
         Vector3 c = transform.position + Vector3.up * cc.height * 0.5f * transform.localScale.y;
         Juice.Blood(c, Vector3.up, boss ? 6f : 2.5f);
+        Sfx.Play("death", c, boss ? 1f : 0.7f, boss ? 0.7f : 1f);
         Juice.Impact(boss ? 0.25f : 0.08f, boss ? 1f : 0.35f);
         Juice.SlowMo(boss ? 0.15f : 0.35f, boss ? 1.5f : 0.2f);   // a beat of slow motion on every kill
         Juice.FovKick(boss ? 10f : 3f);
@@ -158,6 +159,7 @@ public class EnemyFollow : MonoBehaviour
             hp = floor; stunUsed = true; stunTimer = stunDuration;
             Debug.Log($"[Enemy] '{name}' STUNNED at hp={hp} for {stunDuration}s", this);
             Juice.Popup(transform.position + Vector3.up * 2.6f, "STAGGERED", new Color(0.9f, 0.9f, 0.9f), 26);
+            Sfx.Play("stagger", transform.position);
             Juice.Impact(0.1f, 0.4f);
             return;
         }
@@ -241,6 +243,7 @@ public class EnemyFollow : MonoBehaviour
         Juice.SlashArc(transform.position + Vector3.up * 1.1f, arc, attackSize.z * (finisher ? 1.3f : 1f),
                        new Color(1f, 0.25f, 0.15f), finisher ? 0.45f : 0.25f, 0f);
         float knock = finisher ? attackKnock * 2.5f : attackKnock * 0.5f;
+        Sfx.Play(finisher ? "swing_heavy" : "swing", transform.position, 0.8f, 0.85f);   // lower than the player's blade
         PlayerMovement parriedBy = null;
         HitboxService.Check(center, attackSize, visual.rotation, hit =>
         {
@@ -248,6 +251,7 @@ public class EnemyFollow : MonoBehaviour
             if (!p || parriedBy) return;
             if (p.TryParry()) { parriedBy = p; return; }
             p.Knock(visual.forward, knock);
+            Sfx.Play("hurt", p.transform.position, finisher ? 1f : 0.75f);
             Juice.Impact(finisher ? 0.1f : 0.04f, finisher ? 0.6f : 0.25f);
             Juice.ScreenFlash(new Color(1f, 0.1f, 0.05f, 0.25f), 0.15f);   // the player got hit
             Juice.Blood(hit.ClosestPoint(center), visual.forward, 0.8f);
@@ -258,6 +262,7 @@ public class EnemyFollow : MonoBehaviour
         Vector3 clash = Vector3.Lerp(parriedBy.transform.position, transform.position, 0.4f) + Vector3.up * 1.2f;
         Juice.Sparks(clash, -visual.forward, new Color(1f, 0.85f, 0.4f), 12);
         Juice.Popup(clash + Vector3.up * 0.6f, "PARRY", Color.white, 28);
+        Sfx.Play("parry", clash);
         Juice.Impact(0.1f, 0.35f);
         Juice.SlowMo(0.4f, 0.25f);
         Juice.ComboHit();

@@ -75,6 +75,7 @@ public class ArcaneFocus : MonoBehaviour
         cursor = new Vector2(Screen.width, Screen.height) * 0.5f;
         Time.timeScale = timeScale;
         Time.fixedDeltaTime = 0.02f * timeScale;
+        Sfx.Play2D("focus_enter", 1f, 1f, 0f);
         Debug.Log($"[Focus] ENTER  mana={Mana:F0}", this);
     }
 
@@ -84,6 +85,7 @@ public class ArcaneFocus : MonoBehaviour
         Active = false; dragging = false;
         Time.timeScale = 1f;
         Time.fixedDeltaTime = 0.02f;
+        Sfx.Play2D("focus_exit", 1f, 1f, 0f);
         Debug.Log("[Focus] EXIT", this);
     }
 
@@ -113,6 +115,7 @@ public class ArcaneFocus : MonoBehaviour
         if (Vector3.Dot(Vector3.Cross(up, fwd), pb - pa) < 0f) up = -up;   // arc runs from where the drag started
         float radius = Mathf.Max(1.5f, Vector3.Distance(pa, pb) * 0.5f);
         Juice.SlashArc((pa + pb) * 0.5f, Quaternion.LookRotation(fwd, up), radius, Color.white, 0.3f, 0f);
+        Sfx.Play("slice", transform.position, 1f, 1f, 0.12f);
         int cut = 0;
         // pieces first: pieces that enemies break into during this slice must not be cut in the same slice
         foreach (var p in FindObjectsByType<SlicePiece>())
@@ -130,6 +133,7 @@ public class ArcaneFocus : MonoBehaviour
             cut++;
             bool weak = e.IsStunned || e.HpRatio <= weakHp;
             bool severed = weak && e.CanSever && Sever(e, plane);
+            Sfx.Play(severed ? "sever" : "hit_heavy", e.transform.position);
             Debug.Log($"[Focus] cut '{e.name}' ({(severed ? "sliced apart" : "damaged")})", this);
             if (!severed)
             {

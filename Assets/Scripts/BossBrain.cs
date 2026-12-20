@@ -186,12 +186,14 @@ public class BossBrain : MonoBehaviour
     {
         Vector3 center = transform.position + visual.forward * strikeReach + Vector3.up * strikeSize.y * 0.5f;
         PlayerMovement parriedBy = null;
+        Sfx.Play("swing_heavy", transform.position, 1f, 0.7f);
         HitboxService.Check(center, strikeSize, visual.rotation, hit =>
         {
             var p = hit.GetComponentInParent<PlayerMovement>();
             if (!p || parriedBy) return;
             if (p.TryParry()) { parriedBy = p; return; }
             p.Knock(visual.forward, knockback);
+            Sfx.Play("hurt", p.transform.position, 1f, 0.85f);
             Juice.Impact(0.12f, 0.8f);
             Juice.ScreenFlash(new Color(1f, 0.1f, 0.05f, 0.35f), 0.25f);   // the player got hit
             Juice.Blood(hit.ClosestPoint(center), visual.forward, 1.5f);
@@ -203,6 +205,7 @@ public class BossBrain : MonoBehaviour
         Vector3 clash = Vector3.Lerp(parriedBy.transform.position, transform.position, 0.35f) + Vector3.up * 1.3f;
         Juice.Sparks(clash, -visual.forward, new Color(1f, 0.85f, 0.4f), 18);
         Juice.Popup(clash + Vector3.up, "PARRY", Color.white, 34);
+        Sfx.Play("parry", clash, 1f, 0.85f);
         Juice.Impact(0.15f, 0.5f);
         Juice.ScreenFlash(new Color(1f, 1f, 1f, 0.3f), 0.1f);
         Juice.SlowMo(0.3f, 0.35f);
