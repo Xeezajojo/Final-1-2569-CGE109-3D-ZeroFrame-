@@ -21,7 +21,6 @@ public class PlayerMovement : MonoBehaviour
 
     [Header("Air")]
     public float jumpHeight = 1.7f;
-    [Tooltip("Metres between footstep sounds.")] public float walkStride = 1.5f, runStride = 2.6f;
     public int maxAirJumps = 1;
     public float gravity = -30f;
     [Range(0, 1)] public float airControl = 0.6f;
@@ -61,6 +60,11 @@ public class PlayerMovement : MonoBehaviour
     public int slamDamage = 10;
     public float launchHeight = 4f;
     [Tooltip("Seconds after a slam in which Jump follows the enemies up.")] public float followWindow = 1.5f;
+    [Tooltip("Game start: the player drops from this high and slams into the ground. 0 = start on the ground.")] public float introDropHeight = 60f;
+    /// True while the start-of-game drop is still falling (waves wait for it).
+    public bool Dropping { get; private set; }
+    /// The way the model faces (flat).
+    public Vector3 Facing => visual ? Vector3.ProjectOnPlane(visual.forward, Vector3.up).normalized : transform.forward;
     [Tooltip("Heavy in the air launches the nearest grounded enemy within this range.")] public float airLaunchRange = 8f;
 
     [Header("Parry (F / gamepad RB)")]
@@ -78,7 +82,9 @@ public class PlayerMovement : MonoBehaviour
     Vector3 hVel;            // horizontal velocity
     float vVel;              // vertical velocity
     float coyote, dodgeTimer, dodgeCd, attackCd, heavyTimer;
-    float airTime, stepDist;   // sound: landing thump, footstep spacing
+    float airTime;   // sound: landing thump after this long in the air
+    Transform[] feet;   // LeftFoot, RightFoot bones: a footstep sounds when one comes down
+    readonly FootContact[] footContact = { new FootContact(), new FootContact() };
     bool diving, inCombo;    // plunging toward a slam / up in an air combo
     float parryLeft, parryCd;
     Vector3 knockVel;        // being shoved by a hit; fades out instead of teleporting
@@ -105,6 +111,21 @@ public class PlayerMovement : MonoBehaviour
         if (!model && transform.childCount > 0) model = transform.GetChild(0);
         visual = model ? model : transform;
         heading = Vector3.ProjectOnPlane(visual.forward, Vector3.up).normalized;
+        feet = new Transform[2];
+        foreach (var t in visual.GetComponentsInChildren<Transform>())
+            if (t.name.EndsWith("LeftFoot")) feet[0] = t; else if (t.name.EndsWith("RightFoot")) feet[1] = t;
+        if (!feet[0] || !feet[1]) Debug.LogWarning("[Player] no LeftFoot/RightFoot bones in the model: no footstep sounds", this);
+
+        // game start: dropped in from the sky, plunging down into a heavy slam (the dive does the falling)
+        if (introDropHeight > 0f)
+        {
+            transform.position += Vector3.up * introDropHeight;
+            Physics.SyncTransforms();
+            diving = Dropping = true;
+            if (anim) anim.Play("SkyDrop", 0, 0f);   // arms crossed, feet together, looking ahead
+            // wind rushing past, sped up/slowed so the 2.2 s clip ends right at the impact
+            Sfx.Play2D("fall_wind", 0.9f, 2.2f / (introDropHeight / diveSpeed), 0f);
+        }
 
         // Collider must live on this object, not on the model.
         foreach (var c in GetComponentsInChildren<Collider>())
@@ -154,7 +175,7 @@ public class PlayerMovement : MonoBehaviour
         AirCombo.Shared.Tick(Time.deltaTime);
 
         // --- dodge ---
-        if (dodgePressed && dodgeCd <= 0f && dodgeTimer <= 0f)
+        if (dodgePressed && dodgeCd <= 0f && dodgeTimer <= 0f && !Dropping)
         {
             dodgeDir = wish.sqrMagnitude > 0.01f ? wish.normalized : visual.forward;
             heading = Vector3.ProjectOnPlane(dodgeDir, Vector3.up).normalized;
@@ -252,6 +273,7 @@ public class PlayerMovement : MonoBehaviour
         {
             parryLeft = parryWindow;
             parryCd = parryCooldown;
+            if (anim) anim.CrossFadeInFixedTime("Parry", 0.03f, 1, 0f);   // upper body only, so it works mid-run and mid-air
             Juice.SlashArc(transform.position + Vector3.up * 1.1f + visual.forward * 0.3f, visual.rotation * Quaternion.Euler(0f, 0f, 90f),
                            1.1f, new Color(1f, 0.9f, 0.6f, 0.7f), 0.15f, 0f);   // guard flash: shows the window opened
         }
@@ -267,14 +289,11 @@ public class PlayerMovement : MonoBehaviour
             CurrentState = s;
         }
 
-        // --- footsteps: one per stride of ground covered, so the beat follows the speed ---
-        float stride = s == State.NinjaRun ? runStride : walkStride;
-        if (s != State.Walk && s != State.NinjaRun) stepDist = stride * 0.6f;   // first step comes quickly from a stop
-        else if ((stepDist += hVel.magnitude * Time.deltaTime) >= stride)
-        {
-            stepDist = 0f;
-            Sfx.Play("step_" + Random.Range(1, 5), transform.position, s == State.NinjaRun ? 1f : 0.7f, s == State.NinjaRun ? 1.1f : 1f, 0.08f);
-        }
+        // --- footsteps: one each time a foot bone comes down in the walk/run clip, so it lands on the beat ---
+        bool walking = s == State.Walk || s == State.NinjaRun;
+        for (int i = 0; i < 2; i++)
+            if (feet[i] && footContact[i].Step(feet[i].position.y - transform.position.y, Time.deltaTime) && walking)
+                Sfx.Play("step_" + Random.Range(1, 5), feet[i].position, s == State.NinjaRun ? 1f : 0.7f, s == State.NinjaRun ? 1.1f : 1f, 0.08f);
 
         if (anim)
         {
@@ -286,11 +305,12 @@ public class PlayerMovement : MonoBehaviour
         }
     }
 
-    /// Swing clip: full body on the ground; in the air only the upper-body layer, so the legs keep falling.
+    /// Swing clip: full body when standing still; while moving or in the air only the upper-body layer, so the legs keep running/falling.
     void PlayAttack(int clip)
     {
         if (!anim) return;
-        anim.CrossFadeInFixedTime("Attack" + Mathf.Clamp(clip, 1, 4), 0.05f, cc.isGrounded ? 0 : 1, 0f);
+        bool fullBody = cc.isGrounded && hVel.sqrMagnitude < 0.1f;
+        anim.CrossFadeInFixedTime("Attack" + Mathf.Clamp(clip, 1, 4), 0.05f, fullBody ? 0 : 1, 0f);
     }
 
     /// Slash: a hitbox in front of the model hits every enemy inside it.
@@ -377,6 +397,16 @@ public class PlayerMovement : MonoBehaviour
         Sfx.Play("slam", transform.position);
         Juice.Impact(0.08f, 0.8f);
         Juice.FovKick(8f);
+        if (Dropping)   // the drop from the sky lands much harder than a normal slam
+        {
+            Dropping = false;
+            for (int i = 0; i < 8; i++) Juice.Sparks(transform.position + Vector3.up * 0.2f, Quaternion.Euler(0f, i * 45f, 0f) * new Vector3(0f, 0.3f, 1f), Color.white, 6);
+            Sfx.Play("slam", transform.position, 1f, 0.7f);
+            Sfx.Play("land", transform.position, 1f, 0.5f);
+            Juice.Impact(0.15f, 1.6f);
+            Juice.FovKick(14f);
+            Juice.ScreenFlash(new Color(1f, 1f, 1f, 0.35f), 0.15f);
+        }
         if (logStateChanges) Debug.Log($"[Player] slam, launched {up}", this);
     }
 
@@ -415,13 +445,14 @@ public class PlayerMovement : MonoBehaviour
     }
 
     /// Shoves the player along dir so it slides about distance metres and eases to a stop.
-    public void Knock(Vector3 dir, float distance)
+    /// flinch = false: no hit-reaction clip (rapid fire would restart it every round and freeze the run).
+    public void Knock(Vector3 dir, float distance, bool flinch = true)
     {
         dir = Vector3.ProjectOnPlane(dir, Vector3.up).normalized;
         knockVel = dir * Mathf.Sqrt(2f * knockDecay * Mathf.Max(0f, distance));   // v^2 = 2*a*d
         combo?.Reset();   // getting hit breaks the chain
         // shoved backward = hit from the front: recoil; shoved forward = hit from behind: lurch
-        if (anim && dir != Vector3.zero) anim.CrossFadeInFixedTime(Vector3.Dot(dir, visual.forward) < 0f ? "Hit_F" : "Hit_B", 0.03f, 0, 0f);
+        if (flinch && anim && dir != Vector3.zero) anim.CrossFadeInFixedTime(Vector3.Dot(dir, visual.forward) < 0f ? "Hit_F" : "Hit_B", 0.03f, 0, 0f);
     }
 
     /// Called by an attacker when its strike reaches the player. True = parried (the attacker reacts);

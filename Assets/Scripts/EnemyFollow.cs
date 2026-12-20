@@ -17,10 +17,10 @@ public class EnemyFollow : MonoBehaviour
     [Header("Attack (not the boss: BossBrain has its own)")]
     public bool canAttack = true;
     public float attackRange = 2f;
-    [Tooltip("Short startup before the lunge (a glint + pull-back): the cue to parry. The boss winds up longer.")] public float attackWindup = 0.25f;
+    [Tooltip("Startup before EVERY swing: the body glows white this long, then strikes. The cue to parry. The boss winds up longer.")] public float attackWindup = 0.4f;
     public float attackCooldownMin = 1.5f, attackCooldownMax = 3f;   // random, so a crowd doesn't swing in unison
     [Tooltip("Swings per attack: 1-2-3, then the 4th is the heavy finisher.")] public int comboHits = 4;
-    [Tooltip("Seconds between swings in the combo.")] public float comboGap = 0.35f;
+    [Tooltip("Pause after a swing (no glow) before the next swing's startup.")] public float comboGap = 0.2f;
     public Vector3 attackSize = new Vector3(1.8f, 2f, 2f);
     public float attackKnock = 2f;
     [Tooltip("Seconds stunned after the player parries this enemy.")] public float parriedStun = 1.5f;
@@ -45,8 +45,14 @@ public class EnemyFollow : MonoBehaviour
     public void Launch(float height)
     {
         Airborne = true;
+        PassThroughPlayer(true);   // the player jumps up beside it: rising into its feet would stall the air combo
         knockVel = Vector3.zero;
         vVel = Mathf.Sqrt(2f * -gravity * Mathf.Max(0.5f, height));
+    }
+
+    void PassThroughPlayer(bool on)
+    {
+        if (cc && target && target.TryGetComponent(out CharacterController pc)) Physics.IgnoreCollision(cc, pc, on);
     }
 
     [Header("Refs")]
@@ -63,6 +69,8 @@ public class EnemyFollow : MonoBehaviour
     float stunTimer;
     float attackCd = 1f, windupLeft;
     int comboLeft;      // swings still to come in the current combo
+    bool telegraphed;   // this swing's white startup has been shown
+    static readonly Color startupGlow = new Color(2.5f, 2.5f, 2.5f);
     bool stunUsed;      // stun triggers once; after that the enemy can be killed normally
     BossBrain boss;     // set = hits and kills go to the boss pattern instead
 
@@ -126,6 +134,7 @@ public class EnemyFollow : MonoBehaviour
             visual.localScale = baseScale;   // not mid-squash
             float push = boss ? ragdollPush * 0.4f : ragdollPush;   // the boss is heavy: it drops near where it died
             Ragdoll.Spawn(visual, away * push + Vector3.up * push * 0.4f, boss ? 20f : 6f);
+            if (boss) visual.gameObject.AddComponent<SliceCorpse>();   // the fallen boss can still be cut apart in Focus
         }
         Destroy(gameObject);
     }
@@ -197,40 +206,50 @@ public class EnemyFollow : MonoBehaviour
                 visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(dir), turnSpeed * Time.deltaTime);
         }
 
-        if (Airborne && cc.isGrounded && vVel < 0f) Airborne = false;   // landed
+        if (Airborne && cc.isGrounded && vVel < 0f) { Airborne = false; PassThroughPlayer(false); }   // landed
         if (cc.isGrounded && vVel < 0f) vVel = -2f;
         else if (Airborne && vVel <= 0f && AirCombo.Shared.Active) vVel = 0f;   // hang at the top while the combo runs
         else vVel += gravity * Time.deltaTime;
         cc.Move((move + Vector3.up * vVel) * Time.deltaTime);
     }
 
-    // close enough -> startup -> combo of comboHits swings, comboGap apart.
+    // close enough -> combo of comboHits swings. Every swing: comboGap pause, then attackWindup of white glow (startup), then the strike.
     // Stunned (a parry stuns) or launched mid-combo = the rest of the combo is dropped.
     void TickAttack()
     {
         if (comboLeft > 0)
         {
-            if (IsStunned || Airborne) { comboLeft = 0; windupLeft = 0f; return; }
+            if (IsStunned || Airborne) { comboLeft = 0; windupLeft = 0f; telegraphed = false; StopFlash(); return; }
             Vector3 to = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up);
             if (to != Vector3.zero)   // keep tracking the player between swings
                 visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(to), turnSpeed * Time.deltaTime);
-            if ((windupLeft -= Time.deltaTime) > 0f) return;
+            windupLeft -= Time.deltaTime;
+            if (!telegraphed && windupLeft <= attackWindup) Telegraph(windupLeft);
+            if (windupLeft > 0f) return;
+            StopFlash();
+            telegraphed = false;
             StrikePlayer(comboHits - --comboLeft);
-            windupLeft = comboGap;
+            windupLeft = comboGap + attackWindup;
             if (comboLeft == 0) { windupLeft = 0f; attackCd = Random.Range(attackCooldownMin, attackCooldownMax); }
             return;
         }
         attackCd -= Time.deltaTime;
         float flat = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up).magnitude;
         if (attackCd > 0f || IsStunned || Airborne || AirCombo.Shared.Active || flat > attackRange) return;
-        // startup: a quick glint and a small pull-back, then the combo (not the boss's long red wind-up)
         comboLeft = Mathf.Max(1, comboHits);
-        windupLeft = attackWindup;
-        Color glint = new Color(1f, 0.9f, 0.6f);
-        Flash(glint, 0.08f);
-        Juice.Sparks(transform.position + Vector3.up * 1.6f + visual.forward * 0.4f, Vector3.up, glint, 4);
+        windupLeft = attackWindup;   // first swing: startup right away
+    }
+
+    /// Startup cue: glows white (HDR, so it reads even on a pale body) until the strike, plus a glint and a small pull-back.
+    void Telegraph(float time)
+    {
+        telegraphed = true;
+        Flash(startupGlow, Mathf.Max(time, 0.01f));
+        Juice.Sparks(transform.position + Vector3.up * 1.6f + visual.forward * 0.4f, Vector3.up, Color.white, 4);
         Knock(-visual.forward * 3f);
     }
+
+    void StopFlash() { flashLeft = Mathf.Min(flashLeft, 0.0001f); }
 
     /// Swing number n of the combo (1..comboHits). The last one is the finisher: bigger lunge and knockback.
     void StrikePlayer(int n)

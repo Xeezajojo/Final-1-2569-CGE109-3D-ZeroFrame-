@@ -80,11 +80,11 @@ MonoBehaviour:
   gravity: -30
   canAttack: 1
   attackRange: 2
-  attackWindup: 0.25
+  attackWindup: 0.4
   attackCooldownMin: 1.5
   attackCooldownMax: 3
   comboHits: 4
-  comboGap: 0.35
+  comboGap: 0.2
   attackSize: {x: 1.8, y: 2, z: 2}
   attackKnock: 2
   parriedStun: 1.5

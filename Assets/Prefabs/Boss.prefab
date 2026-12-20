@@ -145,11 +145,11 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game::BossBrain
   approachSpeed: 4
   attackRange: 3.5
-  windupTime: 0.7
+  windupTime: 0.4
   strikeRecover: 0.3
   retreatSpeed: 6
   retreatTime: 1
-  turnSpeed: 360
+  turnSpeed: 720
   strikeSize: {x: 3, y: 2.5, z: 3}
   strikeReach: 2
   knockback: 3

@@ -85,6 +85,12 @@ public class Juice : MonoBehaviour
     public static void Blood(Vector3 pos, Vector3 dir, float intensity = 1f)
     {
         Ensure();
+        // one splat sound per burst of calls (a cut sprays both faces in the same frame)
+        if (Time.unscaledTime - lastBloodSfx > 0.06f)
+        {
+            lastBloodSfx = Time.unscaledTime;
+            Sfx.Play("blood_" + Random.Range(1, 4), pos, Mathf.Clamp(0.25f + intensity * 0.3f, 0.25f, 1f), 1f, 0.1f);
+        }
         var ps = instance.BloodSystem();
         int drops = Mathf.RoundToInt(18 * intensity);
         for (int i = 0; i < drops; i++)
@@ -149,6 +155,7 @@ public class Juice : MonoBehaviour
     readonly List<PopupText> popups = new List<PopupText>();
     readonly List<Arc> arcs = new List<Arc>();
     ParticleSystem sparks, blood;
+    static float lastBloodSfx = -1f;
     Material lineMat, splatMat;
     readonly Queue<GameObject> splats = new Queue<GameObject>();
     const int maxSplats = 150;   // oldest stains are removed past this

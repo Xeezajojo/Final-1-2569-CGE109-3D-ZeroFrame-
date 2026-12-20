@@ -117,6 +117,55 @@ S.land = () => { const o = buf(0.35);
   add(o, noise(0.12, 'bp', () => 3200, 1.2, E(0.1, 2.5)), 0.015, 0.25);
   return sat(o, 1.8); };
 
+// a wet droplet: a short bubbly blip falling in pitch plus a tick of splash
+const plip = (f, g) => add(add(buf(0.06), tone(0.04, sweep(f, f * 0.45), E(0.05, 2.5)), 0, 0.5 * g), noise(0.025, 'bp', () => f * 3, 1.2, E(0.05, 3)), 0, 0.6 * g);
+// blood splatter: a wet squish, then droplets raining down; three takes
+[[2600, 7], [2200, 9], [3000, 6]].forEach(([c, drops], k) => S['blood_' + (k + 1)] = () => {
+  const o = buf(0.5);
+  add(o, noise(0.16, 'lp', sweep(c, 350), 1.4, E(0.04, 1.8)), 0, 0.9);
+  add(o, noise(0.1, 'bp', sweep(1400, 600), 3, E(0.02, 2)), 0.005, 0.4);   // the gurgle
+  for (let d = 0; d < drops; d++) add(o, plip(700 + rnd() * 900, 0.4 + Math.abs(rnd()) * 0.6), 0.05 + Math.abs(rnd()) * 0.35);
+  return o; });
+// a severed piece hitting the ground: a fleshy thump + a wet slap + a few drips; three takes
+[[120, 900], [100, 750], [140, 1100]].forEach(([f, c], k) => S['piece_' + (k + 1)] = () => {
+  const o = buf(0.4);
+  add(o, tone(0.12, sweep(f, f * 0.5, 0.5), E(0.01, 2.5)), 0, 1);
+  add(o, noise(0.09, 'bp', sweep(c, c * 0.4), 0.8, E(0.02, 2.2)), 0, 0.9);
+  add(o, noise(0.2, 'lp', sweep(1600, 250), 0.9, E(0.03, 2)), 0.004, 0.5);
+  for (let d = 0; d < 3; d++) add(o, plip(600 + rnd() * 700, 0.35), 0.06 + Math.abs(rnd()) * 0.25);
+  return sat(o, 1.6); });
+
+// boss air-thruster dash: a valve clack, then a hard blast of compressed air that hisses away
+S.dash_air = () => { const o = buf(0.55);
+  add(o, noise(0.012, 'hp', () => 3000, 0.7, E(0.05, 3)), 0, 0.8);                      // valve clack
+  add(o, tone(0.12, sweep(140, 55, 0.5), E(0.01, 2.5)), 0, 0.7);                         // body kick
+  add(o, noise(0.5, 'hp', sweep(1800, 5000, 0.6), 0.8, E(0.02, 1.4)), 0.005, 0.9);       // the hiss
+  add(o, noise(0.3, 'lp', sweep(2400, 300), 0.9, E(0.02, 2)), 0.005, 0.6);               // the whump of air
+  return sat(o, 1.5); };
+// Gatling spin-up: a motor whine climbing in pitch over barrels ratcheting faster and faster
+S.gatling_spin = () => { const d = 0.95, o = buf(d), n = o.length; let ph = 0;
+  add(o, tone(d, sweep(70, 520, 0.7), E(0.15, 0.3)), 0, 0.35);
+  add(o, tone(d, sweep(140, 1040, 0.7), E(0.15, 0.3)), 0, 0.15);
+  add(o, noise(d, 'bp', sweep(400, 2800, 0.8), 3, E(0.2, 0.3)), 0, 0.3);
+  for (let i = 0; i < n; i++) { const t = i / n; ph += (6 + 44 * t * t) / SR;          // clicks 6 -> 50 per second
+    if (ph >= 1) { ph -= 1; add(o, noise(0.008, 'hp', () => 3500, 0.7, E(0.05, 3)), i / SR, 0.35 + 0.35 * t); } }
+  return o; };
+// one Gatling round: a sharp crack, a short low punch, the bolt's metal tick
+S.gatling_shot = () => { const o = buf(0.12);
+  add(o, noise(0.015, 'hp', () => 2200, 0.7, E(0.03, 3)), 0, 1);
+  add(o, tone(0.07, sweep(180, 70, 0.5), E(0.01, 3)), 0, 0.8);
+  add(o, noise(0.1, 'lp', sweep(3500, 400), 0.8, E(0.02, 3)), 0.002, 0.5);
+  add(o, metal(0.06, [[2900, 0.3, 0.02], [4300, 0.2, 0.015]]), 0.004, 0.4);
+  return sat(o, 2.5); };
+// falling from the sky: a roar of wind rushing past, swelling louder and higher, with a whistle on top
+S.fall_wind = () => { const d = 2.2, o = buf(d), n = o.length;
+  const swell = (i, n) => Math.min(1, i / (0.15 * SR)) * (0.25 + 0.75 * Math.pow(i / n, 1.5));   // fade in, then grows to impact
+  add(o, noise(d, 'lp', sweep(250, 900, 1.5), 0.8, swell), 0, 1);           // the roar
+  add(o, noise(d, 'bp', sweep(700, 2600, 1.5), 4, swell), 0, 0.7);          // rushing air
+  add(o, noise(d, 'bp', sweep(1300, 3400, 1.3), 18, swell), 0, 0.5);        // the whistle: a narrow band riding up
+  for (let i = 0; i < n; i++) o[i] *= 0.85 + 0.15 * Math.sin(TAU * 5.5 * i / SR + Math.sin(TAU * 0.7 * i / SR) * 3);   // buffeting
+  return o; };
+
 function wav(file, x, peak) {
   let m = 0; for (const v of x) m = Math.max(m, Math.abs(v));
   if (!(m > 1e-4) || !isFinite(m)) throw new Error(file + ': silent or blew up (peak ' + m + ')');
@@ -130,6 +179,8 @@ function wav(file, x, peak) {
 }
 // peak per sound: whooshes sit under the impacts
 const PEAK = { swing: 0.55, swing_heavy: 0.7, dodge: 0.4, focus_enter: 0.7, focus_exit: 0.5,
-  step_1: 0.35, step_2: 0.35, step_3: 0.35, step_4: 0.35, jump: 0.45, jump_air: 0.4, land: 0.6 };
+  step_1: 0.35, step_2: 0.35, step_3: 0.35, step_4: 0.35, jump: 0.45, jump_air: 0.4, land: 0.6,
+  blood_1: 0.5, blood_2: 0.5, blood_3: 0.5, piece_1: 0.6, piece_2: 0.6, piece_3: 0.6,
+  dash_air: 0.7, gatling_spin: 0.7, gatling_shot: 0.55, fall_wind: 0.6 };
 const out = process.argv[2]; fs.mkdirSync(out, { recursive: true });
 for (const k of Object.keys(S)) { const x = S[k](); wav(path.join(out, k + '.wav'), x, PEAK[k] || 0.9); console.log(k.padEnd(12), (x.length / SR).toFixed(2) + 's'); }

@@ -39,6 +39,22 @@ public class BossCycleTests
     }
 
     [Test]
+    public void PhaseTwoAfterSecondDownHit()
+    {
+        var c = new BossCycle(30, 4);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.AreEqual(1, c.Phase(2));
+            KnockDown(c);
+            Assert.AreEqual(1, c.Phase(2));   // still phase 1 while lying there
+            c.Hit(10);
+        }
+        Assert.AreEqual(2, c.Phase(2));
+        KnockDown(c); c.StandUp();          // a timed-out down does not move the phase
+        Assert.AreEqual(2, c.Phase(2));
+    }
+
+    [Test]
     public void DiesOnFourthDownHitOnly()
     {
         var c = new BossCycle(30, 4);

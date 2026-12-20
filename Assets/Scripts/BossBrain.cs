@@ -34,24 +34,41 @@ public class BossCycle
 
     /// Down time ran out with no hit: back up, this down does not count.
     public void StandUp() { IsDown = false; Meter = 0; }
+
+    /// 1 = melee, 2 = ranged once phase2AfterDowns down-hits have landed.
+    public int Phase(int phase2AfterDowns) => DownHits >= phase2AfterDowns ? 2 : 1;
 }
 
-/// Boss pattern: approach -> wind up -> strike -> retreat, again and again.
+/// Robot boss with two phases, picked by how many down-hits have landed.
+/// Phase 1 (melee):  Strafe (backs off, sliding sideways) -> Feint (snappy random left/right dashes)
+///                   -> Charge (dash at the player) -> Windup (white glow = parry cue) -> Strike -> Strafe ...
+/// Phase 2 (ranged): BackDash (far away) -> Shoot (Gatling: spin-up, then a stream that lags the player; immune) -> Reload (stands still, open) -> Feint -> BackDash ...
+/// Any phase: a full stagger meter -> Down; a hit while down counts and stands it up.
 /// Takes over EnemyFollow's movement (EnemyFollow keeps gravity and forwards hits here).
-/// shortcut: the player has no HP yet, so the strike only knocks the player back and shakes the camera.
+/// shortcut: the player has no HP yet, so strikes and bullets only knock the player back and shake the camera.
 [RequireComponent(typeof(EnemyFollow))]
 public class BossBrain : MonoBehaviour
 {
-    public enum State { Approach, Windup, Strike, Retreat, Down }
+    public enum State { Strafe, Feint, Charge, Windup, Strike, BackDash, Shoot, Reload, Down }
 
-    [Header("Pattern")]
-    public float approachSpeed = 4f;
-    public float attackRange = 3.5f;
-    public float windupTime = 0.7f;            // the player's cue to dodge
-    public float strikeRecover = 0.3f;
+    [Header("Phases")]
+    [Tooltip("Down-hits before phase 2 (ranged). 2 = downs 1-2 melee, 3-4 ranged.")] public int phase2AfterDowns = 2;
+    public float turnSpeed = 720f;
+
+    [Header("Phase 1: melee")]
+    [Tooltip("Backs off to this distance while sliding sideways.")] public float strafeDistance = 7f;
+    public float strafeSpeed = 6f;
     public float retreatSpeed = 6f;
-    public float retreatTime = 1f;
-    public float turnSpeed = 360f;
+    [Tooltip("Seconds of strafing (random between x and y).")] public Vector2 strafeTime = new Vector2(1.2f, 2f);
+    [Tooltip("Random left/right dashes before the charge (min, max).")] public Vector2Int feints = new Vector2Int(2, 4);
+    public float dashSpeed = 20f;
+    public float dashTime = 0.16f;
+    [Tooltip("Robot stop between dashes.")] public float dashPause = 0.22f;
+    public float chargeSpeed = 18f;
+    public float chargeMaxTime = 1.2f;
+    public float attackRange = 3.5f;
+    [Tooltip("White glow before the strike: the parry cue (same as normal NPCs).")] public float windupTime = 0.4f;
+    public float strikeRecover = 0.3f;
 
     [Header("Strike")]
     public Vector3 strikeSize = new Vector3(3f, 2.5f, 3f);
@@ -61,6 +78,25 @@ public class BossBrain : MonoBehaviour
     [Header("Parried")]
     [Tooltip("Stagger added when the player parries a strike.")] public int parryStagger = 25;
     [Tooltip("Seconds the boss stands open after being parried.")] public float parryStun = 1.2f;
+
+    [Header("Phase 2: ranged")]
+    public float shootDistance = 14f;
+    public float backDashSpeed = 24f;
+    public float backDashMaxTime = 1.2f;
+    [Tooltip("Gatling spin-up (orange glow, barrel whir) before the stream: the cue to start running.")] public float spinUpTime = 0.9f;
+    [Tooltip("Seconds of continuous fire.")] public float fireTime = 3.5f;
+    [Tooltip("Bullets per second.")] public float fireRate = 14f;
+    [Tooltip("Base swing speed of the stream after the player (deg/s).")]
+    public float gatlingTurnSpeed = 20f;
+    [Tooltip("Extra swing speed per degree the gun is off the player. The further off, the faster it catches up, so going behind it is " +
+             "no hiding spot (180 deg off -> ~200 deg/s), but a sideways sprint (~40 deg/s at 14 m) still stays ~20 deg ahead of the stream.")]
+    public float gatlingCatchUp = 1f;
+    [Tooltip("Further off than this (e.g. the player got behind it) and it snaps round at full turnSpeed.")]
+    public float gatlingSnapAngle = 60f;
+    [Tooltip("Random spread of each bullet (degrees).")] public float gatlingJitter = 3f;
+    public float bulletSpeed = 24f;
+    [Tooltip("Knock per bullet: small, there are many.")] public float bulletKnock = 0.8f;
+    [Tooltip("Stands still and open after shooting: the time to run in and hit it.")] public float reloadTime = 5f;
 
     [Header("Down")]
     [Tooltip("Damage needed to knock the boss down.")] public int damageToDown = 60;
@@ -72,12 +108,22 @@ public class BossBrain : MonoBehaviour
 
     public BossCycle Cycle { get; private set; }
     public State Current { get; private set; }
+    public int Phase => Cycle.Phase(phase2AfterDowns);
+    /// Backing off to shoot, or shooting: hits bounce off.
+    public bool Immune => Current == State.BackDash || Current == State.Shoot;
+
+    static readonly Color Glow = new Color(2.5f, 2.5f, 2.5f);       // HDR white, same cue as normal NPCs
+    static readonly Color ShotGlow = new Color(2.5f, 1.6f, 0.6f);   // orange-white: a volley is coming, dodge
 
     EnemyFollow follow;
     CharacterController cc;
     Transform visual;
     Transform player;
     float timer;
+    int left;            // feint dashes still to come
+    float shotTimer;     // time to the next Gatling bullet
+    float strafeSide;    // +1 slides right, -1 left
+    Vector3 dashVel;
 
     void Awake()
     {
@@ -91,65 +137,110 @@ public class BossBrain : MonoBehaviour
     void Start()
     {
         player = follow.target;
-        Enter(State.Approach, 0f);
+        Strafe();
     }
+
+    Vector3 Head => transform.position + Vector3.up * 2.4f * transform.localScale.y;
 
     /// Called by EnemyFollow.TakeHit (normal attacks and Focus slices that do not sever).
     public void TakeHit(int damage)
     {
+        if (Immune && damage > 0)
+        {
+            Juice.Sparks(Head - Vector3.up, player ? (player.position - transform.position).normalized : visual.forward, Color.white, 8);
+            Juice.Popup(Head, "BLOCKED", new Color(0.7f, 0.75f, 0.8f), 24);
+            Sfx.Play("parry", transform.position, 0.6f, 1.4f);
+            return;
+        }
         bool wasDown = Cycle.IsDown;
+        int phaseBefore = Phase;
         Cycle.Hit(damage);
-        Debug.Log($"[Boss] hit {damage}: meter {Cycle.Meter}/{Cycle.damageToDown}, downs {Cycle.DownHits}/{Cycle.downsToKill}", this);
-        Vector3 head = transform.position + Vector3.up * 2.4f * transform.localScale.y;
+        Debug.Log($"[Boss] hit {damage}: meter {Cycle.Meter}/{Cycle.damageToDown}, downs {Cycle.DownHits}/{Cycle.downsToKill}, phase {Phase}", this);
         if (Cycle.Dead)
         {
             Debug.Log("[Boss] DEAD", this);
-            Juice.Popup(head, "EXECUTED", new Color(0.75f, 0.02f, 0.02f), 40);
+            Juice.Popup(Head, "EXECUTED", new Color(0.75f, 0.02f, 0.02f), 40);
             follow.Die();
             return;
         }
         if (!wasDown && Cycle.IsDown)
         {
             Debug.Log("[Boss] DOWN", this);
-            Juice.Popup(head, Cycle.IsFinalDown ? "END IT" : "BROKEN", new Color(0.9f, 0.9f, 0.9f), 34);
+            Juice.Popup(Head, Cycle.IsFinalDown ? "END IT" : "BROKEN", new Color(0.9f, 0.9f, 0.9f), 34);
             Juice.Impact(0.18f, 0.7f);
-            Juice.Blood(head - Vector3.up, Vector3.up, 2f);
+            Juice.Blood(Head - Vector3.up, Vector3.up, 2f);
             Juice.ScreenFlash(new Color(0.3f, 0f, 0f, 0.3f), 0.25f);
             Juice.FovKick(5f);
             follow.Flash(new Color(0.55f, 0.55f, 0.6f), downTime);  // drained grey while it can be punished
             Enter(State.Down, downTime);
         }
-        else if (wasDown)                                          // hit while down: gets up and backs off
+        else if (wasDown)                                          // hit while down: gets up and goes on
         {
-            Juice.Popup(head, $"{Cycle.DownHits}/{Cycle.downsToKill}", new Color(0.8f, 0.05f, 0.05f), 32);
-            Juice.Blood(head - Vector3.up, Vector3.up, 3f);
+            Juice.Popup(Head, $"{Cycle.DownHits}/{Cycle.downsToKill}", new Color(0.8f, 0.05f, 0.05f), 32);
+            Juice.Blood(Head - Vector3.up, Vector3.up, 3f);
             Juice.Impact(0.15f, 0.6f);
-            Enter(State.Retreat, retreatTime);
+            if (Phase == 2 && phaseBefore == 1)
+            {
+                Juice.Popup(Head + Vector3.up, "PHASE 2", new Color(1f, 0.6f, 0.2f), 30);
+                Enter(State.BackDash, backDashMaxTime);           // first time in phase 2: straight out to range
+            }
+            else Resume();
         }
     }
 
-    void Enter(State s, float time) { Current = s; timer = time; }
+    /// After a down: phase 1 backs off strafing, phase 2 dashes left/right and then backs off to shoot.
+    void Resume()
+    {
+        if (Phase == 2) StartFeints();
+        else Strafe();
+    }
+
+    void Enter(State s, float time)
+    {
+        if (s is State.BackDash or State.Charge) Sfx.Play("dash_air", transform.position, 1f, 0.8f, 0.05f);   // bigger thrust, lower blast
+        Current = s; timer = time;
+    }
 
     void Update()
     {
         if (!player) return;
         timer -= Time.deltaTime;
         Vector3 flat = Vector3.ProjectOnPlane(player.position - transform.position, Vector3.up);
-        Vector3 dir = flat.sqrMagnitude > 0.001f ? flat.normalized : visual.forward;
+        float dist = flat.magnitude;
+        Vector3 dir = dist > 0.001f ? flat / dist : visual.forward;
 
         switch (Current)
         {
-            case State.Approach:
+            case State.Strafe:
                 Face(dir);
-                if (flat.magnitude <= attackRange)
+                Vector3 v = Side(dir) * strafeSide * strafeSpeed;
+                if (dist < strafeDistance) v -= dir * retreatSpeed;
+                Move(v);
+                if (timer <= 0f) StartFeints();
+                break;
+            case State.Feint:
+                Face(dir);
+                if (timer > dashPause) Move(dashVel);              // dash, then a dead stop: robot
+                if (timer <= 0f)
                 {
-                    follow.Flash(new Color(1f, 0.15f, 0.1f), windupTime);   // red = about to strike
+                    if (--left > 0) NextDash(dir);
+                    else if (Phase == 2) Enter(State.BackDash, backDashMaxTime);
+                    else Enter(State.Charge, chargeMaxTime);
+                }
+                break;
+            case State.Charge:
+                Face(dir);
+                if (dist <= attackRange || timer <= 0f)
+                {
+                    follow.Flash(Glow, windupTime);                // white = parry now-ish
+                    Juice.Sparks(Head, Vector3.up, Color.white, 6);
                     Enter(State.Windup, windupTime);
                 }
-                else Move(dir * approachSpeed);
+                else Move(dir * chargeSpeed);
                 break;
             case State.Windup:
                 Face(dir);
+                if (dist > attackRange * 0.7f) Move(dir * 2f);      // creep in so the strike still reaches
                 if (timer <= 0f)
                 {
                     Juice.SlashArc(transform.position + Vector3.up * 1.2f * transform.localScale.y, visual.rotation,
@@ -158,28 +249,91 @@ public class BossBrain : MonoBehaviour
                 }
                 break;
             case State.Strike:
-                if (timer <= 0f) Enter(State.Retreat, retreatTime);
+                if (timer <= 0f) Strafe();
                 break;
-            case State.Retreat:
+            case State.BackDash:
                 Face(dir);
-                Move(-dir * retreatSpeed);
-                if (timer <= 0f) Enter(State.Approach, 0f);
+                Move(-dir * backDashSpeed);
+                if (dist >= shootDistance || timer <= 0f) StartGatling();
+                break;
+            case State.Shoot:
+                if (timer > fireTime) { Face(dir); break; }            // spinning up: still turns freely
+                float off = Vector3.Angle(Vector3.ProjectOnPlane(visual.forward, Vector3.up), dir);
+                Face(dir, off > gatlingSnapAngle ? turnSpeed : gatlingTurnSpeed + off * gatlingCatchUp);   // lags a sprint, snaps round if far off
+                for (shotTimer -= Time.deltaTime; shotTimer <= 0f; shotTimer += 1f / Mathf.Max(1f, fireRate)) Fire();
+                if (timer <= 0f)
+                {
+                    Juice.Popup(Head, "RELOADING", new Color(0.6f, 0.8f, 1f), 26);
+                    Sfx.Play("land", transform.position, 1f, 0.6f);   // barrels clunk to a stop
+                    Enter(State.Reload, reloadTime);
+                }
+                break;
+            case State.Reload:
+                if (timer <= 0f) StartFeints();                    // not put down in time: dash about, back off, shoot again
                 break;
             case State.Down:
                 if (timer <= 0f)
                 {
                     Cycle.StandUp(); Debug.Log("[Boss] got up (no hit)", this);
-                    Juice.Popup(transform.position + Vector3.up * 2.4f * transform.localScale.y, "RECOVERED", Color.gray, 26);
-                    Enter(State.Approach, 0f);
+                    Juice.Popup(Head, "RECOVERED", Color.gray, 26);
+                    Resume();
                 }
                 break;
         }
     }
 
+    void Strafe()
+    {
+        strafeSide = Random.value < 0.5f ? -1f : 1f;
+        Enter(State.Strafe, Random.Range(strafeTime.x, strafeTime.y));
+    }
+
+    void StartFeints()
+    {
+        left = Random.Range(feints.x, feints.y + 1);
+        Vector3 to = Vector3.ProjectOnPlane(player.position - transform.position, Vector3.up);
+        NextDash(to.sqrMagnitude > 0.001f ? to.normalized : visual.forward);
+        Current = State.Feint;
+    }
+
+    // one snappy dash to a random side, drifting a little in or out
+    void NextDash(Vector3 dir)
+    {
+        float side = Random.value < 0.5f ? -1f : 1f;
+        dashVel = (Side(dir) * side + dir * Random.Range(-0.3f, 0.5f)).normalized * dashSpeed;
+        timer = dashTime + dashPause;
+        Sfx.Play("dash_air", transform.position, 0.8f, 1f, 0.1f);
+    }
+
+    void StartGatling()
+    {
+        shotTimer = 0f;
+        follow.Flash(ShotGlow, spinUpTime);
+        Juice.Popup(Head, "!", ShotGlow, 34);
+        Sfx.Play("gatling_spin", transform.position, 1f, 0.95f / spinUpTime, 0f);   // stretched to fit spinUpTime
+        Enter(State.Shoot, spinUpTime + fireTime);
+    }
+
+    // one Gatling round along the gun's facing (it lags the player), pitched to the player's chest height
+    void Fire()
+    {
+        float s = transform.localScale.y;
+        Vector3 origin = transform.position + Vector3.up * 1.4f * s + visual.forward * 0.8f * s;
+        Vector3 to = player.position + Vector3.up - origin;
+        float flat = Vector3.ProjectOnPlane(to, Vector3.up).magnitude;
+        Vector3 aim = (visual.forward * flat + Vector3.up * to.y).normalized;
+        aim = Quaternion.Euler(Random.Range(-gatlingJitter, gatlingJitter), Random.Range(-gatlingJitter, gatlingJitter), 0f) * aim;
+        BossBullet.Fire(origin, aim * bulletSpeed, bulletKnock);
+        Sfx.Play("gatling_shot", origin, 0.6f, 1f, 0.08f);
+        Juice.Sparks(origin, aim, ShotGlow, 2);
+    }
+
+    static Vector3 Side(Vector3 dir) => Vector3.Cross(Vector3.up, dir);   // to the boss's right when facing dir
+
     void Move(Vector3 v) => cc.Move(v * Time.deltaTime);   // EnemyFollow adds gravity
 
-    void Face(Vector3 dir) =>
-        visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(dir), turnSpeed * Time.deltaTime);
+    void Face(Vector3 dir, float speed = -1f) =>
+        visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(dir), (speed < 0f ? turnSpeed : speed) * Time.deltaTime);
 
     /// Swings at the player. True if the player parried it (the boss is then staggered here).
     bool Strike()
@@ -221,6 +375,7 @@ public class BossBrain : MonoBehaviour
     {
         if (!showDebug || !Application.isPlaying || Cycle == null) return;
         GUI.Label(new Rect(Screen.width / 2f - 150, 10, 300, 44),
-            $"BOSS  {Current}  downs {Cycle.DownHits}/{Cycle.downsToKill}\nstagger {Cycle.Meter}/{Cycle.damageToDown}{(Cycle.IsDown ? $"  DOWN {timer:F1}s" : "")}");
+            $"BOSS  phase {Phase}  {Current}{(Immune ? " (IMMUNE)" : "")}  downs {Cycle.DownHits}/{Cycle.downsToKill}\n" +
+            $"stagger {Cycle.Meter}/{Cycle.damageToDown}{(Cycle.IsDown || Current == State.Reload ? $"  {timer:F1}s" : "")}");
     }
 }

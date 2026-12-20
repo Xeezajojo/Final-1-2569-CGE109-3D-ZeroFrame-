@@ -68,7 +68,7 @@ public class EnemySpawner : MonoBehaviour
 
     void Update()
     {
-        if (!player || Waves.AllClear) return;
+        if (!player || Waves.AllClear || player.Dropping) return;   // waves wait for the player to land
         cam = Camera.main;
         alive.RemoveAll(e => !e); // killed enemies
 
