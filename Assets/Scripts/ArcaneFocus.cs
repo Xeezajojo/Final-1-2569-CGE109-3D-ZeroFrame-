@@ -11,9 +11,11 @@ public class ArcaneFocus : MonoBehaviour
 
     [Header("Focus")]
     public float timeScale = 0.05f;
-    public float maxMana = 100f;
-    public float manaCost = 5f;
-    [Tooltip("Mana per second outside Focus. Placeholder until Essence Drain exists.")] public float manaRegen = 5f;
+    public float maxMana = 60f;
+    public float manaCost = 10f;
+    [Tooltip("Mana per real second while Focus is held, so it runs out even without cutting.")] public float manaDrain = 15f;
+    [Tooltip("Mana per second outside Focus. 0 = only hits fill it.")] public float manaRegen = 0f;
+    [Tooltip("Mana per enemy hit by a normal attack (heavy and finisher give double). Focus opens only when the bar is full.")] public float manaPerHit = 4f;
 
     [Header("Cut")]
     [Tooltip("How close (screen pixels) the line must pass to an enemy's body to cut it.")] public float cutTolerance = 45f;
@@ -53,7 +55,7 @@ public class ArcaneFocus : MonoBehaviour
 
     void Awake()
     {
-        Mana = maxMana;
+        Mana = 0f;   // earned by hitting
         anim = GetComponentInChildren<Animator>();
         if (anim) animMode = anim.updateMode;
         if (anim)
@@ -81,12 +83,18 @@ public class ArcaneFocus : MonoBehaviour
 
     void OnDisable() { Exit(); }
 
+    /// Normal attacks fill the bar; nothing is gained while Focus is open.
+    public void Gain(float amount) { if (!Active) Mana = Mathf.Min(maxMana, Mana + amount); }
+
     void Update()
     {
         var kb = Keyboard.current; var ms = Mouse.current; var gp = Gamepad.current;
         bool held = (kb != null && kb.qKey.isPressed) || (gp != null && gp.leftTrigger.isPressed);
 
-        if (held && !Active && Mana > 0f) Enter();
+        // a fresh press is needed to enter: holding Q after it ran dry must not flicker back in on every bit of regen
+        bool pressed = (kb != null && kb.qKey.wasPressedThisFrame) || (gp != null && gp.leftTrigger.wasPressedThisFrame);
+        if (pressed && !Active && Mana >= maxMana) Enter();
+        if (Active) Mana = Mathf.Max(0f, Mana - manaDrain * Time.unscaledDeltaTime);   // real time: game time is at 5%
         if (Active && (!held || Mana <= 0f)) Exit();
         if (!Active) { Mana = Mathf.Min(maxMana, Mana + manaRegen * Time.deltaTime); return; }
 
