@@ -125,9 +125,14 @@ public class BossBrain : MonoBehaviour
     float shotTimer;     // time to the next Gatling bullet
     float strafeSide;    // +1 slides right, -1 left
     Vector3 dashVel;
+    Animator anim;       // optional: states Idle, Walk, Shoot
+    string animCur;
+    Vector3 lastPos;
 
     void Awake()
     {
+        anim = GetComponentInChildren<Animator>();
+        gameObject.AddComponent<GatlingSpin>();   // spins the mech's barrels while it shoots (does nothing on a body without them)
         follow = GetComponent<EnemyFollow>();
         cc = GetComponent<CharacterController>();
         follow.followPlayer = false;                   // this script moves the boss
@@ -285,6 +290,30 @@ public class BossBrain : MonoBehaviour
                 }
                 break;
         }
+        Animate();
+    }
+
+    // Mech clips. It never walks: every move is a thruster dash, picked by where it moves relative to where it faces
+    // (DashF/DashB/DashL/DashR). Windup cocks the pile bunker, Strike punches; GunCharge during the Gatling spin-up, then Shoot.
+    void Animate()
+    {
+        Vector3 moved = Vector3.ProjectOnPlane(transform.position - lastPos, Vector3.up);
+        lastPos = transform.position;
+        if (!anim || Time.deltaTime <= 0f) return;
+        string clip;
+        if (Current == State.Shoot) clip = timer > fireTime ? "GunCharge" : "Shoot";
+        else if (Current == State.Windup) clip = "Windup";
+        else if (Current == State.Strike) clip = "Strike";
+        else if (moved.magnitude / Time.deltaTime <= 0.5f) clip = "Idle";
+        else
+        {
+            float f = Vector3.Dot(moved, visual.forward), s = Vector3.Dot(moved, visual.right);
+            clip = Mathf.Abs(f) >= Mathf.Abs(s) ? (f >= 0f ? "DashF" : "DashB") : (s >= 0f ? "DashR" : "DashL");
+        }
+        if (clip == animCur || !anim.HasState(0, Animator.StringToHash(clip))) return;
+        bool snap = clip is "Windup" or "Strike" or "GunCharge";   // attack poses cut in fast
+        anim.CrossFadeInFixedTime(clip, snap ? 0.06f : 0.12f, 0, 0f);
+        animCur = clip;
     }
 
     void Strafe()

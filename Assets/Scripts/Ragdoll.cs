@@ -63,7 +63,18 @@ public static class Ragdoll
         Object.Destroy(model.gameObject, life);
     }
 
-    static Transform Find(List<Transform> all, string name)
+    // other rigs' names for the same bones (the mech boss: Center, LeftShoulder, LeftKnee...)
+    static readonly Dictionary<string, string> Alias = new()
+    {
+        { "Hips", "Center" }, { "Spine1", "CenterSpine" },
+        { "LeftArm", "LeftShoulder" }, { "LeftForeArm", "LeftElbow" }, { "RightArm", "RightShoulder" }, { "RightForeArm", "RightElbow" },
+        { "LeftUpLeg", "LeftHip" }, { "LeftLeg", "LeftKnee" }, { "RightUpLeg", "RightHip1" }, { "RightLeg", "RightKnee" },
+    };
+
+    static Transform Find(List<Transform> all, string name) =>
+        FindNamed(all, name) ?? (Alias.TryGetValue(name, out var alt) ? FindNamed(all, alt) : null);
+
+    static Transform FindNamed(List<Transform> all, string name)
     {
         // prefixed names first (mixamorig:Hips, QuickRigCharacter_Hips): the kfc rigs also carry plain-named guide bones that move no skin
         foreach (var t in all) if (t && (t.name.EndsWith(":" + name) || t.name.EndsWith("_" + name))) return t;

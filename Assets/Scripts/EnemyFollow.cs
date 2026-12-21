@@ -230,7 +230,7 @@ public class EnemyFollow : MonoBehaviour
         cc.Move((move + Vector3.up * vVel) * Time.deltaTime);
 
         if (animLock > 0f) animLock -= Time.deltaTime;
-        else PlayAnim(walking ? "Walk" : "Idle", 0.15f);
+        else if (!boss) PlayAnim(walking ? "Walk" : "Idle", 0.15f);   // BossBrain drives the boss's clips
     }
 
     // close enough -> combo of comboHits swings. Every swing: comboGap pause, then attackWindup of white glow (startup), then the strike.
