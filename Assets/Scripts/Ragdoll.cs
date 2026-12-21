@@ -25,7 +25,10 @@ public static class Ragdoll
             if (r is SkinnedMeshRenderer sm) sm.updateWhenOffscreen = true;   // bounds follow the falling bones
         }
 
-        var all = model.GetComponentsInChildren<Transform>();
+        // skinned bones only (skips helper objects); Find still has to skip the kfc rigs' unweighted guide bones
+        var all = new List<Transform>();
+        foreach (var sm in model.GetComponentsInChildren<SkinnedMeshRenderer>()) all.AddRange(sm.bones);
+        if (all.Count == 0) all.AddRange(model.GetComponentsInChildren<Transform>());
         var bodies = new Dictionary<Transform, Rigidbody>();
         foreach (var (name, mass) in Parts)
         {
@@ -60,9 +63,11 @@ public static class Ragdoll
         Object.Destroy(model.gameObject, life);
     }
 
-    static Transform Find(Transform[] all, string name)
+    static Transform Find(List<Transform> all, string name)
     {
-        foreach (var t in all) if (t.name == name || t.name.EndsWith(":" + name)) return t;
+        // prefixed names first (mixamorig:Hips, QuickRigCharacter_Hips): the kfc rigs also carry plain-named guide bones that move no skin
+        foreach (var t in all) if (t && (t.name.EndsWith(":" + name) || t.name.EndsWith("_" + name))) return t;
+        foreach (var t in all) if (t && t.name == name) return t;
         return null;
     }
 

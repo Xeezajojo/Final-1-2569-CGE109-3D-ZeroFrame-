@@ -520,7 +520,10 @@ MonoBehaviour:
   firstDelay: 1.5
   waveCounts: 03000000050000000800000001000000
   wavePause: 4
-  enemyPrefab: {fileID: 1182711384752329063, guid: 48b9f9e6b871e71489e83af635378c82, type: 3}
+  enemyPrefab: {fileID: 0}
+  enemyPrefabs:
+  - {fileID: 73140211, guid: fd4cc9f4ffa8698c14edc33728774280, type: 3}
+  - {fileID: 84521911, guid: 721ccaa2b8f4fc77821c36996594c073, type: 3}
   bossPrefab: {fileID: 8787551896213403357, guid: abb8b050e006f7640a1f50fd3269b2a4, type: 3}
   bossHp: 300
   bossScale: 2

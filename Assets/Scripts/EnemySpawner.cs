@@ -30,6 +30,8 @@ public class EnemySpawner : MonoBehaviour
     [Header("Enemy")]
     [Tooltip("Empty = build the placeholder enemy (same layout as Tools > Create Enemy).")]
     public GameObject enemyPrefab;
+    [Tooltip("Not empty = each normal enemy is a random pick from this list (enemyPrefab is ignored).")]
+    public GameObject[] enemyPrefabs;
 
     [Header("Boss")]
     [Tooltip("Empty = placeholder enemy scaled up by bossScale.")]
@@ -141,7 +143,8 @@ public class EnemySpawner : MonoBehaviour
 
     EnemyFollow Spawn(Vector3 p, bool boss)
     {
-        GameObject prefab = boss ? bossPrefab : enemyPrefab;
+        GameObject prefab = boss ? bossPrefab
+            : enemyPrefabs != null && enemyPrefabs.Length > 0 ? enemyPrefabs[Random.Range(0, enemyPrefabs.Length)] : enemyPrefab;
         GameObject go = prefab ? Instantiate(prefab, p, Quaternion.identity) : BuildPlaceholder(p);
         Juice.Shockwave(p, boss ? 6f : 2.5f, boss ? new Color(0.9f, 0.15f, 0.1f, 0.9f) : new Color(0.45f, 0.4f, 0.35f, 0.8f), 0.45f);   // arrival burst
         Juice.Dust(p, Vector3.zero, boss ? 30 : 12, boss ? 1.8f : 1f);

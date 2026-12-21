@@ -26,6 +26,8 @@ public class EnemyFollow : MonoBehaviour
     public int attackDamage = 8;
     public int finisherDamage = 15;
     [Tooltip("Seconds stunned after the player parries this enemy.")] public float parriedStun = 1.5f;
+    [Tooltip("Swings alternate left/right (Attack1/Attack2). Off = every swing comes from the same side (kfcHammer: its head is the hammer).")]
+    public bool alternateSwings = true;
 
     [Header("Health")]
     public int hp = 30;
@@ -87,6 +89,16 @@ public class EnemyFollow : MonoBehaviour
     MaterialPropertyBlock mpb;
     float flashLeft, squashLeft;
     Vector3 baseScale, knockVel;
+    Animator anim;      // optional: states Idle, Walk, Attack1, Attack2, Finisher (missing ones are skipped)
+    string animCur;
+    float animLock;     // an attack clip is playing: no Idle/Walk until it ends
+
+    void PlayAnim(string state, float fade, bool restart = false)
+    {
+        if (!anim || (!restart && animCur == state) || !anim.HasState(0, Animator.StringToHash(state))) return;
+        anim.CrossFadeInFixedTime(state, fade, 0, 0f);
+        animCur = state;
+    }
 
     void Awake()
     {
@@ -97,6 +109,7 @@ public class EnemyFollow : MonoBehaviour
         visual = model ? model : transform;
         baseScale = visual.localScale;
         rends = GetComponentsInChildren<Renderer>();
+        anim = GetComponentInChildren<Animator>();
         mpb = new MaterialPropertyBlock();
         if (!target) { var p = FindFirstObjectByType<PlayerMovement>(); if (p) target = p.transform; }
         if (!target) Debug.LogWarning("[Enemy] No Player found to follow.", this);
@@ -198,13 +211,14 @@ public class EnemyFollow : MonoBehaviour
 
         if (!boss && canAttack && target) TickAttack();
 
+        bool walking = false;
         if (followPlayer && target && stunTimer <= 0f && !Airborne && comboLeft == 0)
         {
             Vector3 flat = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up);
             Vector3 dir = flat.normalized;
             // during an air combo, wait in a ring around it instead of crowding under the player's feet
-            if (AirCombo.Shared.Active) { if (flat.magnitude < waitRadius) move -= dir * speed; }
-            else if (flat.magnitude > stopDistance) move += dir * speed;
+            if (AirCombo.Shared.Active) { if (flat.magnitude < waitRadius) { move -= dir * speed; walking = true; } }
+            else if (flat.magnitude > stopDistance) { move += dir * speed; walking = true; }
             if (dir != Vector3.zero)
                 visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(dir), turnSpeed * Time.deltaTime);
         }
@@ -214,6 +228,9 @@ public class EnemyFollow : MonoBehaviour
         else if (Airborne && vVel <= 0f && AirCombo.Shared.Active) vVel = 0f;   // hang at the top while the combo runs
         else vVel += gravity * Time.deltaTime;
         cc.Move((move + Vector3.up * vVel) * Time.deltaTime);
+
+        if (animLock > 0f) animLock -= Time.deltaTime;
+        else PlayAnim(walking ? "Walk" : "Idle", 0.15f);
     }
 
     // close enough -> combo of comboHits swings. Every swing: comboGap pause, then attackWindup of white glow (startup), then the strike.
@@ -227,7 +244,7 @@ public class EnemyFollow : MonoBehaviour
             if (to != Vector3.zero)   // keep tracking the player between swings
                 visual.rotation = Quaternion.RotateTowards(visual.rotation, Quaternion.LookRotation(to), turnSpeed * Time.deltaTime);
             windupLeft -= Time.deltaTime;
-            if (!telegraphed && windupLeft <= attackWindup) Telegraph(windupLeft);
+            if (!telegraphed && windupLeft <= attackWindup) Telegraph(windupLeft, comboHits - comboLeft + 1);
             if (windupLeft > 0f) return;
             StopFlash();
             telegraphed = false;
@@ -244,9 +261,14 @@ public class EnemyFollow : MonoBehaviour
     }
 
     /// Startup cue: glows white (HDR, so it reads even on a pale body) until the strike, plus a glint and a small pull-back.
-    void Telegraph(float time)
+    void Telegraph(float time, int n)
     {
         telegraphed = true;
+        // the clip starts now, so its strike frame (authored at attackWindup) lands with the hit check
+        string clip = n >= comboHits ? "Finisher" : alternateSwings && n % 2 == 0 ? "Attack2" : "Attack1";
+        if (anim && !anim.HasState(0, Animator.StringToHash(clip))) clip = "Attack1";
+        PlayAnim(clip, 0.05f, restart: true);
+        animLock = time + 0.35f;   // strike + a short recovery before Idle/Walk take over
         Flash(startupGlow, Mathf.Max(time, 0.01f));
         Juice.Sparks(transform.position + Vector3.up * 1.6f + visual.forward * 0.4f, Vector3.up, Color.white, 4);
         Knock(-visual.forward * 3f);
@@ -261,7 +283,7 @@ public class EnemyFollow : MonoBehaviour
         Knock(visual.forward * (finisher ? 7f : 3f));   // step into each swing (a parry below overrides it with a reel-back)
         Vector3 center = transform.position + visual.forward * (attackSize.z * 0.5f + 0.3f) + Vector3.up;
         // swings alternate sides; the finisher comes straight down
-        Quaternion arc = visual.rotation * Quaternion.Euler(0f, 0f, finisher ? 90f : (n % 2 == 0 ? 35f : -35f));
+        Quaternion arc = visual.rotation * Quaternion.Euler(0f, 0f, finisher ? 90f : (!alternateSwings || n % 2 == 0 ? 35f : -35f));
         Juice.SlashArc(transform.position + Vector3.up * 1.1f, arc, attackSize.z * (finisher ? 1.3f : 1f),
                        new Color(1f, 0.25f, 0.15f), finisher ? 0.45f : 0.25f, 0f);
         float knock = finisher ? attackKnock * 2.5f : attackKnock * 0.5f;

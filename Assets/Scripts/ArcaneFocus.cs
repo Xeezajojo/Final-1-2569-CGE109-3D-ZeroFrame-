@@ -250,13 +250,17 @@ public class ArcaneFocus : MonoBehaviour
         foreach (var r in root.GetComponentsInChildren<Renderer>()) if (Crosses(plane, r.bounds)) crosses = true;
         if (!crosses) return false;
 
+        bool cutAny = false;
         foreach (var mf in root.GetComponentsInChildren<MeshFilter>())
             if (mf.TryGetComponent(out Renderer r))
+            {
                 MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
+                cutAny = true;
+            }
 
         // skinned models: each side keeps its bones and falls as its own ragdoll
-        SkinSlicer.Cut(root, plane, pieceForce);
-        return true;
+        // (false = mesh not Read/Write: then nothing was cut and the enemy must not just vanish)
+        return SkinSlicer.Cut(root, plane, pieceForce) || cutAny;
     }
 
     // The line cuts an enemy if it passes near its feet, chest or head on screen.
