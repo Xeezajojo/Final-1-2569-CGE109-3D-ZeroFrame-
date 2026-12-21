@@ -30,6 +30,10 @@ public class PlayerMovement : MonoBehaviour
     public float dodgeSpeed = 18f;
     public float dodgeTime = 0.22f;
     public float dodgeCooldown = 0.35f;
+    [Tooltip("On the ground the dodge is a slide: it starts at dodgeSpeed and eases down to slideEndSpeed over this long.")] public float slideTime = 0.55f;
+    public float slideEndSpeed = 6f;
+    [Tooltip("Fallback when the Animator has no Slide_* states: the posed body is leaned back this many degrees from the hips...")] public float slideLean = 60f;
+    [Tooltip("...and dropped this far (m) so it lies on the floor.")] public float slideDrop = 0.45f;
 
     [Header("Attack")]
     public int attackDamage = 10;
@@ -97,10 +101,14 @@ public class PlayerMovement : MonoBehaviour
     float followUntil;       // super jump allowed until this time (after a slam)
     int airJumpsLeft;
     Vector3 dodgeDir;
+    bool sliding, slideClip;   // this dodge is a ground slide / the Animator has Slide_F/B/L/R states
+    float slideW;            // 0..1 blend of the procedural slide lean
+    Transform hips;
     Vector2 rawInput, smoothInput;
     Vector3 heading;         // flat direction the body is moving/facing; turns smoothly
     [HideInInspector] public Vector3 focusFace;   // set by ArcaneFocus: lean toward the latest cut
     LockOn lockOn;
+    ArcaneFocus arcane;      // hits fill its bar
     Animator anim;           // on the model; layer 1 = upper body only (air swings over the Fall legs)
     AttackCombo combo;
 
@@ -114,13 +122,16 @@ public class PlayerMovement : MonoBehaviour
         if (anim) anim.SetLayerWeight(1, 1f);   // its idle state is empty, so the base layer shows through
         lockOn = GetComponent<LockOn>();
         if (!lockOn) lockOn = gameObject.AddComponent<LockOn>(); // old Player objects get it too
-        if (!GetComponent<ArcaneFocus>()) gameObject.AddComponent<ArcaneFocus>();
+        arcane = GetComponent<ArcaneFocus>();
+        if (!arcane) arcane = gameObject.AddComponent<ArcaneFocus>();
         if (!model && transform.childCount > 0) model = transform.GetChild(0);
         visual = model ? model : transform;
         heading = Vector3.ProjectOnPlane(visual.forward, Vector3.up).normalized;
         feet = new Transform[2];
         foreach (var t in visual.GetComponentsInChildren<Transform>())
             if (t.name.EndsWith("LeftFoot")) feet[0] = t; else if (t.name.EndsWith("RightFoot")) feet[1] = t;
+            else if (t.name.EndsWith("Hips")) hips = t;
+        slideClip = anim && anim.HasState(0, Animator.StringToHash("Slide_F"));   // Slide_F/B/L/R, made in Blender
         if (!feet[0] || !feet[1]) Debug.LogWarning("[Player] no LeftFoot/RightFoot bones in the model: no footstep sounds", this);
 
         // game start: dropped in from the sky, plunging down into a heavy slam (the dive does the falling)
@@ -198,8 +209,9 @@ public class PlayerMovement : MonoBehaviour
         {
             dodgeDir = wish.sqrMagnitude > 0.01f ? wish.normalized : visual.forward;
             heading = Vector3.ProjectOnPlane(dodgeDir, Vector3.up).normalized;
-            dodgeTimer = dodgeTime;
-            dodgeCd = dodgeTime + dodgeCooldown;
+            sliding = grounded;
+            dodgeTimer = sliding ? slideTime : dodgeTime;
+            dodgeCd = dodgeTimer + dodgeCooldown;
             combo.Reset();   // dodging cancels the chain and any buffered click
             Sfx.Play("dodge", transform.position);
             if (grounded) Juice.Dust(transform.position, -dodgeDir, 8, 0.8f);
@@ -210,6 +222,7 @@ public class PlayerMovement : MonoBehaviour
                 Vector3 l = visual.InverseTransformDirection(dodgeDir);
                 string clip = !(lockOn.Target && !runHeld) ? "Dodge_F"
                     : Mathf.Abs(l.x) > Mathf.Abs(l.z) ? (l.x > 0f ? "Dodge_R" : "Dodge_L") : (l.z >= 0f ? "Dodge_F" : "Dodge_B");
+                if (sliding && slideClip) clip = clip.Replace("Dodge_", "Slide_");   // same direction pick, slide version
                 if (anim.HasState(0, Animator.StringToHash(clip))) anim.CrossFadeInFixedTime(clip, 0.04f, 0);
             }
         }
@@ -222,8 +235,17 @@ public class PlayerMovement : MonoBehaviour
         else if (dodgeTimer > 0f)
         {
             dodgeTimer -= Time.deltaTime;
-            hVel = dodgeDir * dodgeSpeed;
-            vVel = 0f; // dodge is a flat dash
+            if (sliding)
+            {
+                // a burst that eases down to a run; gravity stays on so it follows slopes and drops off ledges
+                hVel = dodgeDir * Mathf.Lerp(slideEndSpeed, dodgeSpeed, dodgeTimer / slideTime);
+                vVel += gravity * Time.deltaTime;
+            }
+            else
+            {
+                hVel = dodgeDir * dodgeSpeed;
+                vVel = 0f; // air dodge is a flat dash
+            }
         }
         else
         {
@@ -379,6 +401,7 @@ public class PlayerMovement : MonoBehaviour
             Juice.Blood(at, visual.forward, heavy ? 1.6f : 0.7f);
             Juice.Sparks(at, visual.forward, Color.white, heavy ? 6 : 3);   // a little blade glint on top
             Juice.ComboHit();
+            arcane.Gain(heavy ? arcane.manaPerHit * 2f : arcane.manaPerHit);
             landed = true;
         }, ignore: transform);
         if (landed)
@@ -463,7 +486,7 @@ public class PlayerMovement : MonoBehaviour
         // reuse the flat dodge dash to close the gap (dash also holds vVel at 0)
         Vector3 to = Vector3.ProjectOnPlane(best.transform.position - transform.position, Vector3.up);
         float gap = to.magnitude - 1.5f;
-        if (gap > 0.1f) { dodgeDir = to.normalized; heading = dodgeDir; dodgeTimer = gap / dodgeSpeed; }
+        if (gap > 0.1f) { dodgeDir = to.normalized; heading = dodgeDir; dodgeTimer = gap / dodgeSpeed; sliding = false; }
         Juice.SlashArc(transform.position + Vector3.up, Quaternion.LookRotation(to.sqrMagnitude > 0.01f ? to : visual.forward) * Quaternion.Euler(0f, 0f, 90f),
                        2.2f, new Color(0.85f, 0.9f, 1f), 0.35f, 0f);
         Juice.ComboHit();
@@ -518,6 +541,18 @@ public class PlayerMovement : MonoBehaviour
         if (away.sqrMagnitude < 0.01f) away = -visual.forward;
         hVel = away.normalized * 6f;
         if (vVel < 0f) vVel = -4f;   // keep falling: don't let the head count as solid ground
+    }
+
+    // Fallback for a controller without the Slide_* clips: after the Animator posed the body, lean it back from the hips
+    // and drop it to the floor (a rigid lean; the legs keep the dodge clip's pose).
+    void LateUpdate()
+    {
+        if (Dead) return;   // the bones belong to the ragdoll
+        float target = sliding && dodgeTimer > 0f && !slideClip ? 1f : 0f;
+        slideW = Mathf.MoveTowards(slideW, target, Time.deltaTime / 0.08f);
+        if (slideW <= 0f || !hips) return;
+        hips.rotation = Quaternion.AngleAxis(-slideLean * slideW, visual.right) * hips.rotation;   // negative pitch = lean back
+        hips.position += Vector3.down * slideDrop * slideW;
     }
 
     void OnGUI()
