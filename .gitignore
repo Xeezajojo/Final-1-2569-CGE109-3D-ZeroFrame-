@@ -36,3 +36,6 @@ crashlytics-build.properties
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# stray nested clone of this repo
+/kfczero/
