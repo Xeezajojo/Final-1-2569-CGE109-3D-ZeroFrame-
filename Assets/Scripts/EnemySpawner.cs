@@ -17,7 +17,7 @@ public class EnemySpawner : MonoBehaviour
     public LayerMask groundMask = ~0;
 
     [Header("Pace")]
-    public int maxAlive = 6;
+    public int maxAlive = 4;
     public float minInterval = 2f;
     public float maxInterval = 4f;
     public float firstDelay = 1.5f;
@@ -26,19 +26,23 @@ public class EnemySpawner : MonoBehaviour
     [Tooltip("Enemies per wave. The LAST entry is the boss wave (spawns that many bosses).")]
     public int[] waveCounts = { 3, 5, 8, 1 };
     [Tooltip("Seconds of rest between waves.")] public float wavePause = 4f;
+    [Tooltip("Fraction of the player's max HP restored when a wave is cleared.")]
+    [Range(0f, 1f)] public float waveHeal = 0.3f;
 
     [Header("Enemy")]
     [Tooltip("Empty = build the placeholder enemy (same layout as Tools > Create Enemy).")]
     public GameObject enemyPrefab;
+    [Tooltip("Not empty = each normal enemy is a random pick from this list (enemyPrefab is ignored).")]
+    public GameObject[] enemyPrefabs;
 
     [Header("Boss")]
     [Tooltip("Empty = placeholder enemy scaled up by bossScale.")]
     public GameObject bossPrefab;
-    [Tooltip("0 = keep the prefab's own HP.")] public int bossHp = 300;
+    [Tooltip("Unused by BossBrain bosses: they die by damageToDown x downsToKill, not HP. Only a placeholder boss (no BossBrain) uses it.")] public int bossHp = 300;
     public float bossScale = 2f;
 
     [Header("Debug")]
-    public bool showDebug = true;
+    public bool showDebug = false;
 
     readonly List<EnemyFollow> alive = new List<EnemyFollow>();
     PlayerMovement player;
@@ -68,7 +72,7 @@ public class EnemySpawner : MonoBehaviour
 
     void Update()
     {
-        if (!player || Waves.AllClear) return;
+        if (!player || Waves.AllClear || player.Dropping) return;   // waves wait for the player to land
         cam = Camera.main;
         alive.RemoveAll(e => !e); // killed enemies
 
@@ -83,7 +87,7 @@ public class EnemySpawner : MonoBehaviour
             }
         }
 
-        if (Waves.Cleared(alive.Count)) { NextWave(wavePause); return; }
+        if (Waves.Cleared(alive.Count)) { player.Heal(Mathf.RoundToInt(player.maxHp * waveHeal)); NextWave(wavePause); return; }
 
         timer -= Time.deltaTime;
         if (timer > 0f || !Waves.CanSpawn || alive.Count >= maxAlive) return;
@@ -141,8 +145,11 @@ public class EnemySpawner : MonoBehaviour
 
     EnemyFollow Spawn(Vector3 p, bool boss)
     {
-        GameObject prefab = boss ? bossPrefab : enemyPrefab;
+        GameObject prefab = boss ? bossPrefab
+            : enemyPrefabs != null && enemyPrefabs.Length > 0 ? enemyPrefabs[Random.Range(0, enemyPrefabs.Length)] : enemyPrefab;
         GameObject go = prefab ? Instantiate(prefab, p, Quaternion.identity) : BuildPlaceholder(p);
+        Juice.Shockwave(p, boss ? 6f : 2.5f, boss ? new Color(0.9f, 0.15f, 0.1f, 0.9f) : new Color(0.45f, 0.4f, 0.35f, 0.8f), 0.45f);   // arrival burst
+        Juice.Dust(p, Vector3.zero, boss ? 30 : 12, boss ? 1.8f : 1f);
         var e = go.GetComponent<EnemyFollow>();
         if (!e) { Debug.LogWarning("[Spawner] enemy prefab has no EnemyFollow", this); Destroy(go); return null; }
         if (boss)

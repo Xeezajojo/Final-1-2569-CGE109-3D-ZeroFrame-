@@ -18,13 +18,17 @@ public static class Ragdoll
     public static void Spawn(Transform model, Vector3 push, float life = 6f)
     {
         model.SetParent(null, true);
+        foreach (var a in model.GetComponentsInChildren<Animator>()) a.enabled = false;   // else it keeps posing the bones over the physics
         foreach (var r in model.GetComponentsInChildren<Renderer>())
         {
             r.SetPropertyBlock(null);   // drop any hit-flash tint
             if (r is SkinnedMeshRenderer sm) sm.updateWhenOffscreen = true;   // bounds follow the falling bones
         }
 
-        var all = model.GetComponentsInChildren<Transform>();
+        // skinned bones only (skips helper objects); Find still has to skip the kfc rigs' unweighted guide bones
+        var all = new List<Transform>();
+        foreach (var sm in model.GetComponentsInChildren<SkinnedMeshRenderer>()) all.AddRange(sm.bones);
+        if (all.Count == 0) all.AddRange(model.GetComponentsInChildren<Transform>());
         var bodies = new Dictionary<Transform, Rigidbody>();
         foreach (var (name, mass) in Parts)
         {
@@ -59,9 +63,59 @@ public static class Ragdoll
         Object.Destroy(model.gameObject, life);
     }
 
-    static Transform Find(Transform[] all, string name)
+    /// Robots do not flop: every mesh part breaks off as its own rigid chunk (no joints, so nothing stretches)
+    /// and flies out from the centre. Skinned meshes are baked in their current pose first. Removes model.
+    public static void Shatter(Transform model, Vector3 push, float burst = 5f, float life = 12f)
     {
-        foreach (var t in all) if (t.name == name || t.name.EndsWith(":" + name)) return t;
+        var rs = model.GetComponentsInChildren<Renderer>();
+        if (rs.Length == 0) { Object.Destroy(model.gameObject); return; }
+        Bounds all = rs[0].bounds; foreach (var r in rs) all.Encapsulate(r.bounds);
+        var player = Object.FindAnyObjectByType<PlayerMovement>();
+        var playerCol = player ? player.GetComponent<Collider>() : null;
+
+        foreach (var r in rs)
+        {
+            Mesh mesh; Vector3 scale;
+            if (r is SkinnedMeshRenderer sm) { mesh = new Mesh(); sm.BakeMesh(mesh, true); scale = Vector3.one; }
+            else if (r is MeshRenderer && r.TryGetComponent(out MeshFilter mf) && mf.sharedMesh) { mesh = mf.sharedMesh; scale = r.transform.lossyScale; }
+            else continue;
+            if (mesh.vertexCount == 0) continue;
+
+            var go = new GameObject(r.name + "_part");
+            go.transform.SetPositionAndRotation(r.transform.position, r.transform.rotation);
+            go.transform.localScale = scale;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterials = r.sharedMaterials;
+            var col = go.AddComponent<BoxCollider>();   // sized to the mesh bounds
+            var rb = go.AddComponent<Rigidbody>();
+            Vector3 size = Vector3.Scale(mesh.bounds.size, scale);
+            rb.mass = Mathf.Clamp(size.x * size.y * size.z * 20f, 0.2f, 20f);
+            Vector3 c = go.GetComponent<Renderer>().bounds.center;
+            Vector3 outward = (c - all.center).sqrMagnitude > 0.001f ? (c - all.center).normalized : Random.onUnitSphere;
+            rb.linearVelocity = push + (outward + Vector3.up * 0.6f) * burst * Random.Range(0.6f, 1.2f);
+            rb.angularVelocity = Random.insideUnitSphere * 8f;
+            if (playerCol) Physics.IgnoreCollision(col, playerCol);
+            Object.Destroy(go, life + Random.Range(0f, 2f));
+        }
+        Object.Destroy(model.gameObject);
+    }
+
+    // other rigs' names for the same bones (the mech boss: Center, LeftShoulder, LeftKnee...)
+    static readonly Dictionary<string, string> Alias = new()
+    {
+        { "Hips", "Center" }, { "Spine1", "CenterSpine" },
+        { "LeftArm", "LeftShoulder" }, { "LeftForeArm", "LeftElbow" }, { "RightArm", "RightShoulder" }, { "RightForeArm", "RightElbow" },
+        { "LeftUpLeg", "LeftHip" }, { "LeftLeg", "LeftKnee" }, { "RightUpLeg", "RightHip1" }, { "RightLeg", "RightKnee" },
+    };
+
+    static Transform Find(List<Transform> all, string name) =>
+        FindNamed(all, name) ?? (Alias.TryGetValue(name, out var alt) ? FindNamed(all, alt) : null);
+
+    static Transform FindNamed(List<Transform> all, string name)
+    {
+        // prefixed names first (mixamorig:Hips, QuickRigCharacter_Hips): the kfc rigs also carry plain-named guide bones that move no skin
+        foreach (var t in all) if (t && (t.name.EndsWith(":" + name) || t.name.EndsWith("_" + name))) return t;
+        foreach (var t in all) if (t && t.name == name) return t;
         return null;
     }
 

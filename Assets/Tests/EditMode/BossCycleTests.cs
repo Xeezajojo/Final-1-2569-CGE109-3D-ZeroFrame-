@@ -8,6 +8,20 @@ public class BossCycleTests
     }
 
     [Test]
+    public void HudBarDrainsAcrossAllDowns()
+    {
+        var c = new BossCycle(30, 4);                       // 4 downs x 30 = 120 "HP"
+        Assert.AreEqual(1f, Hud.BossRatio(c), 1e-4f);
+        c.Hit(15);
+        Assert.AreEqual(105f / 120f, Hud.BossRatio(c), 1e-4f);
+        c.Hit(30);                                          // overfills the meter: counts as one full down, no more
+        Assert.IsTrue(c.IsDown);
+        Assert.AreEqual(90f / 120f, Hud.BossRatio(c), 1e-4f);
+        c.Hit(1);                                           // the down hit: stands up, still 3 downs left
+        Assert.AreEqual(90f / 120f, Hud.BossRatio(c), 1e-4f);
+    }
+
+    [Test]
     public void MeterFullKnocksDown()
     {
         var c = new BossCycle(30, 4);
@@ -36,6 +50,22 @@ public class BossCycleTests
         c.StandUp();
         Assert.AreEqual(0, c.DownHits);
         Assert.IsFalse(c.IsDown);
+    }
+
+    [Test]
+    public void PhaseTwoAfterSecondDownHit()
+    {
+        var c = new BossCycle(30, 4);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.AreEqual(1, c.Phase(2));
+            KnockDown(c);
+            Assert.AreEqual(1, c.Phase(2));   // still phase 1 while lying there
+            c.Hit(10);
+        }
+        Assert.AreEqual(2, c.Phase(2));
+        KnockDown(c); c.StandUp();          // a timed-out down does not move the phase
+        Assert.AreEqual(2, c.Phase(2));
     }
 
     [Test]

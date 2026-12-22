@@ -28,6 +28,8 @@ public class Juice : MonoBehaviour
     /// Camera offset to add every frame. Zero when calm.
     public static Vector3 ShakeOffset => instance ? instance.CurrentOffset() : Vector3.zero;
     public static int Combo => instance ? instance.combo : 0;
+    public static float ComboLeft01 => instance ? Mathf.Clamp01(instance.comboLeft / instance.comboWindow) : 0f;   // HUD timer bar
+    public static float ComboPop => instance ? instance.comboPop : 0f;
 
     /// hitstop: real seconds to freeze the game. shake: trauma added (0..1).
     public static void Impact(float hitstop, float shake)
@@ -75,9 +77,53 @@ public class Juice : MonoBehaviour
                 position = pos,
                 velocity = dir * Random.Range(3f, 7f) + Random.insideUnitSphere * 4f,
                 startColor = color,
-                startSize = Random.Range(0.06f, 0.16f),
+                startSize = Random.Range(0.03f, 0.07f),   // thin: the streak length comes from speed
                 startLifetime = Random.Range(0.2f, 0.45f),
             }, 1);
+        if (count >= 4) Glow(pos, 0.12f * Mathf.Sqrt(count), color, 0.07f);   // a hot core where the sparks fly from
+    }
+
+    /// Puffs of dust or air that swell, drift and fade. dir zero = a ring kicked out sideways along the ground.
+    public static void Dust(Vector3 pos, Vector3 dir, int count = 10, float size = 1f, Color? color = null)
+    {
+        Ensure();
+        var ps = instance.DustSystem();
+        Color c = color ?? new Color(0.5f, 0.46f, 0.42f, 0.75f);   // darker than the pale floor so it reads
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 v = dir.sqrMagnitude > 0.001f
+                ? dir.normalized * Random.Range(2f, 6f) + Random.insideUnitSphere * 1.5f
+                : Quaternion.Euler(0f, Random.Range(0f, 360f), 0f) * Vector3.forward * Random.Range(2f, 6f) + Vector3.up * Random.Range(0.2f, 1.2f);
+            ps.Emit(new ParticleSystem.EmitParams
+            {
+                position = pos + Vector3.up * 0.15f + Random.insideUnitSphere * 0.2f * size,
+                velocity = v * size,
+                startColor = c,
+                startSize = Random.Range(0.4f, 0.9f) * size,
+                startLifetime = Random.Range(0.45f, 0.9f),
+                rotation = Random.Range(0f, 360f),
+            }, 1);
+        }
+    }
+
+    /// A flat ring on the ground that races out to radius and fades.
+    public static void Shockwave(Vector3 pos, float radius, Color color, float life = 0.35f)
+    {
+        Ensure();
+        instance.RingSystem().Emit(new ParticleSystem.EmitParams
+        {
+            position = pos + Vector3.up * 0.08f, startColor = color, startSize = radius * 2f, startLifetime = life,
+        }, 1);
+    }
+
+    /// A bright flash of light (muzzle, clash, impact core) that blooms and vanishes.
+    public static void Glow(Vector3 pos, float size, Color color, float life = 0.08f)
+    {
+        Ensure();
+        instance.GlowSystem().Emit(new ParticleSystem.EmitParams
+        {
+            position = pos, startColor = color, startSize = size, startLifetime = life, rotation = Random.Range(0f, 360f),
+        }, 1);
     }
 
     /// Blood: a spray of heavy droplets along dir plus splats on the ground below.
@@ -85,6 +131,12 @@ public class Juice : MonoBehaviour
     public static void Blood(Vector3 pos, Vector3 dir, float intensity = 1f)
     {
         Ensure();
+        // one splat sound per burst of calls (a cut sprays both faces in the same frame)
+        if (Time.unscaledTime - lastBloodSfx > 0.06f)
+        {
+            lastBloodSfx = Time.unscaledTime;
+            Sfx.Play("blood_" + Random.Range(1, 4), pos, Mathf.Clamp(0.25f + intensity * 0.3f, 0.25f, 1f), 1f, 0.1f);
+        }
         var ps = instance.BloodSystem();
         int drops = Mathf.RoundToInt(18 * intensity);
         for (int i = 0; i < drops; i++)
@@ -124,6 +176,8 @@ public class Juice : MonoBehaviour
         go.transform.SetParent(instance.transform, false);
         var lr = go.AddComponent<LineRenderer>();
         lr.sharedMaterial = instance.LineMaterial();
+        lr.textureMode = LineTextureMode.Stretch;   // the band texture's soft edges run across the width
+        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         lr.useWorldSpace = true;
         lr.numCapVertices = 2;
         lr.widthCurve = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(0.6f, 1f), new Keyframe(1f, 0.1f));
@@ -148,7 +202,8 @@ public class Juice : MonoBehaviour
     const float popupLife = 0.8f, arcLife = 0.18f;
     readonly List<PopupText> popups = new List<PopupText>();
     readonly List<Arc> arcs = new List<Arc>();
-    ParticleSystem sparks, blood;
+    ParticleSystem sparks, blood, dust, rings, glows;
+    static float lastBloodSfx = -1f;
     Material lineMat, splatMat;
     readonly Queue<GameObject> splats = new Queue<GameObject>();
     const int maxSplats = 150;   // oldest stains are removed past this
@@ -193,10 +248,10 @@ public class Juice : MonoBehaviour
     ParticleSystem BloodSystem()
     {
         if (blood) return blood;
-        blood = MakeParticles("Blood", 2.2f);
+        blood = MakeParticles("Blood", 2.2f, SoftTexture(t => t < 0.75f ? 1f : (1f - t) * 4f), false, Color.white, Shrink);
         return blood;
     }
-    GUIStyle popupStyle, comboStyle;
+    GUIStyle popupStyle;
 
     void Awake() { instance = this; }
 
@@ -243,6 +298,7 @@ public class Juice : MonoBehaviour
     // Hitstop beats slow-mo beats normal. Hands time back exactly once when both run out.
     void ApplyTime()
     {
+        if (Hud.Paused) return;   // a menu froze time: leave it frozen
         if (ArcaneFocus.Active) { ownsTime = false; return; }
         if (hitstopLeft > 0f) { Time.timeScale = 0f; ownsTime = true; }
         else if (slowLeft > 0f) { Time.timeScale = slowScale; Time.fixedDeltaTime = 0.02f * slowScale; ownsTime = true; }
@@ -255,21 +311,80 @@ public class Juice : MonoBehaviour
         return s > 0f ? Random.insideUnitSphere * s : Vector3.zero;
     }
 
+    // alpha-blended (additive vanishes on the pale floor), HDR-bright so slashes bloom; the vertex colour tints it
     Material LineMaterial()
     {
-        if (!lineMat) lineMat = new Material(Shader.Find("Sprites/Default"));  // alpha-blended, vertex colour
+        if (!lineMat) lineMat = ParticleMaterial(BandTexture(), false, new Color(1.8f, 1.8f, 1.8f));
         return lineMat;
     }
+
+    static readonly AnimationCurve Shrink = AnimationCurve.Linear(0f, 1f, 1f, 0f);
+    static readonly AnimationCurve Swell = new AnimationCurve(new Keyframe(0f, 0.4f, 3f, 3f), new Keyframe(1f, 1.3f, 0f, 0f));
+    static readonly AnimationCurve Burst = new AnimationCurve(new Keyframe(0f, 0f, 6f, 6f), new Keyframe(1f, 1f, 0f, 0f));
 
     ParticleSystem SparkSystem()
     {
         if (sparks) return sparks;
-        sparks = MakeParticles("Sparks", 1.5f);
+        var dot = SoftTexture(t => Mathf.Pow(1f - t, 1.5f));
+        sparks = MakeParticles("Sparks", 1.5f, dot, false, new Color(2.5f, 2.5f, 2.5f), Shrink, ParticleSystemRenderMode.Stretch, drag: 2f);
         return sparks;
     }
+    ParticleSystem DustSystem() => dust ? dust : dust = MakeParticles("Dust", -0.05f, SoftTexture(t => Mathf.Pow(1f - t, 2f)), false, Color.white, Swell, fade: true, drag: 5f);
+    ParticleSystem RingSystem() => rings ? rings : rings = MakeParticles("Shockwaves", 0f, SoftTexture(t => Mathf.Exp(-Mathf.Pow((t - 0.85f) / 0.07f, 2f))), false, Color.white, Burst, ParticleSystemRenderMode.HorizontalBillboard, fade: true);
+    ParticleSystem GlowSystem() => glows ? glows : glows = MakeParticles("Glows", 0f, SoftTexture(t => Mathf.Pow(1f - t, 3f)), true, new Color(4f, 4f, 4f), Burst, fade: true);
 
-    // Emit-only particle system: no emission of its own, particles shrink to nothing.
-    ParticleSystem MakeParticles(string name, float gravity)
+    // radial alpha from profile(t), t = 0 centre .. 1 rim
+    static Texture2D SoftTexture(System.Func<float, float> profile)
+    {
+        const int n = 64;
+        var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float t = new Vector2(x + 0.5f - n / 2f, y + 0.5f - n / 2f).magnitude / (n / 2f);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, t >= 1f ? 0f : Mathf.Clamp01(profile(t))));
+            }
+        tex.Apply();
+        return tex;
+    }
+
+    // across the width: transparent edges, hot core
+    static Texture2D BandTexture()
+    {
+        const int n = 32;
+        var tex = new Texture2D(4, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+        for (int y = 0; y < n; y++)
+        {
+            float a = Mathf.Pow(1f - Mathf.Abs(y / (n - 1f) * 2f - 1f), 1.6f);
+            for (int x = 0; x < 4; x++) tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+        }
+        tex.Apply();
+        return tex;
+    }
+
+    // URP particle shader set up as transparent (alpha or additive). tint may be HDR so bloom picks it up.
+    static Material ParticleMaterial(Texture2D tex, bool additive, Color tint)
+    {
+        var sh = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+        if (!sh) return new Material(Shader.Find("Sprites/Default")) { mainTexture = tex, color = tint };
+        var m = new Material(sh);
+        m.SetTexture("_BaseMap", tex);
+        m.SetColor("_BaseColor", tint);
+        m.SetFloat("_Surface", 1f);
+        m.SetFloat("_Blend", additive ? 2f : 0f);
+        m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetFloat("_DstBlend", (float)(additive ? UnityEngine.Rendering.BlendMode.One : UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
+        m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+        m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetFloat("_ZWrite", 0f);
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        return m;
+    }
+
+    // Emit-only particle system: no emission of its own; size follows sizeCurve, fade drops alpha to 0 over life.
+    ParticleSystem MakeParticles(string name, float gravity, Texture2D tex, bool additive, Color tint, AnimationCurve sizeCurve,
+        ParticleSystemRenderMode mode = ParticleSystemRenderMode.Billboard, bool fade = false, float drag = 0f)
     {
         var go = new GameObject(name);
         go.transform.SetParent(transform, false);
@@ -282,9 +397,23 @@ public class Juice : MonoBehaviour
         var emission = ps.emission; emission.enabled = false;
         var shape = ps.shape; shape.enabled = false;
         var sol = ps.sizeOverLifetime; sol.enabled = true;
-        sol.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0f));
-        var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
-        go.GetComponent<ParticleSystemRenderer>().sharedMaterial = new Material(shader ? shader : Shader.Find("Sprites/Default"));
+        sol.size = new ParticleSystem.MinMaxCurve(1f, sizeCurve);
+        if (fade)
+        {
+            var col = ps.colorOverLifetime; col.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                      new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.2f), new GradientAlphaKey(0f, 1f) });
+            col.color = g;
+        }
+        if (drag > 0f) { var lv = ps.limitVelocityOverLifetime; lv.enabled = true; lv.drag = drag; }
+        var r = go.GetComponent<ParticleSystemRenderer>();
+        r.renderMode = mode;
+        if (mode == ParticleSystemRenderMode.Stretch) { r.velocityScale = 0.06f; r.lengthScale = 1f; }
+        r.maxParticleSize = 4f;   // rings and flashes may fill the screen up close
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        r.sharedMaterial = ParticleMaterial(tex, additive, tint);
         ps.Play();
         return ps;
     }
@@ -298,22 +427,11 @@ public class Juice : MonoBehaviour
             GUI.color = Color.white;
         }
 
-        if (combo >= 2)
-        {
-            comboStyle ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.BoldAndItalic, alignment = TextAnchor.MiddleRight };
-            comboStyle.fontSize = Mathf.RoundToInt(42 * (1f + 0.35f * comboPop));
-            var r = new Rect(Screen.width - 330, Screen.height * 0.3f, 300, 60);
-            float alpha = Mathf.Clamp01(comboLeft / 0.5f);   // fades in the last half second
-            comboStyle.normal.textColor = new Color(0f, 0f, 0f, alpha);
-            GUI.Label(new Rect(r.x + 3, r.y + 3, r.width, r.height), $"{combo} HITS", comboStyle);
-            float heat = Mathf.Clamp01(combo / 25f);
-            comboStyle.normal.textColor = new Color(Mathf.Lerp(0.95f, 0.75f, heat), Mathf.Lerp(0.95f, 0.05f, heat), Mathf.Lerp(0.95f, 0.05f, heat), alpha); // white -> crimson as it grows
-            GUI.Label(r, $"{combo} HITS", comboStyle);
-        }
+        // the combo counter is drawn by Hud (cockpit panel) from Combo / ComboLeft01 / ComboPop
 
         var cam = Camera.main;
         if (!cam || popups.Count == 0) return;
-        popupStyle ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+        popupStyle ??= new GUIStyle(GUI.skin.label) { font = Hud.Font, alignment = TextAnchor.MiddleCenter };
         foreach (var p in popups)
         {
             float k = p.age / popupLife;

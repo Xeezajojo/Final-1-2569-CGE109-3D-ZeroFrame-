@@ -8,7 +8,7 @@ public class LockOn : MonoBehaviour
 {
     public float range = 20f;
     public float lockHeight = 1.2f;   // aim point above the target's feet
-    public bool showDebug = true;
+    public bool showDebug = false;
 
     [Header("Switch target (stickiness)")]
     [Tooltip("Mouse movement (pixels) needed to switch. Higher = stickier lock.")]

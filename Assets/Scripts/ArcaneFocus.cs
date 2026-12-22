@@ -11,9 +11,11 @@ public class ArcaneFocus : MonoBehaviour
 
     [Header("Focus")]
     public float timeScale = 0.05f;
-    public float maxMana = 100f;
-    public float manaCost = 5f;
-    [Tooltip("Mana per second outside Focus. Placeholder until Essence Drain exists.")] public float manaRegen = 5f;
+    public float maxMana = 60f;
+    public float manaCost = 10f;
+    [Tooltip("Mana per real second while Focus is held, so it runs out even without cutting.")] public float manaDrain = 15f;
+    [Tooltip("Mana per second outside Focus. 0 = only hits fill it.")] public float manaRegen = 0f;
+    [Tooltip("Mana per enemy hit by a normal attack (heavy and finisher give double). Focus opens only when the bar is full.")] public float manaPerHit = 4f;
 
     [Header("Cut")]
     [Tooltip("How close (screen pixels) the line must pass to an enemy's body to cut it.")] public float cutTolerance = 45f;
@@ -26,7 +28,7 @@ public class ArcaneFocus : MonoBehaviour
     public float stickSpeed = 900f;               // virtual cursor speed on the right stick (px/s)
 
     [Header("Debug")]
-    public bool showDebug = true;
+    public bool showDebug = false;
 
     public float Mana { get; private set; }
 
@@ -40,15 +42,62 @@ public class ArcaneFocus : MonoBehaviour
     public float maxBlood = 5f;
     float BloodLevel => Mathf.Min(maxBlood, 1f + cutStreak * bloodPerCut);
 
-    void Awake() { Mana = maxMana; }
+    [Header("Swing")]
+    [Tooltip("Seconds (real time) the sword arm takes to sweep along the drawn line.")] public float swingTime = 0.12f;
+    [Tooltip("Seconds (real time) the arm stays pointed at the end of the cut before the clip takes over again.")] public float swingHold = 0.3f;
+
+    Animator anim;
+    Transform arm, hand;      // RightArm / RightHand bones: the arm is turned so the hand follows the cut
+    Vector3 swingFrom, swingTo;
+    float swingStart = -10f;
+    int swings;
+    AnimatorUpdateMode animMode;   // the Animator's own mode, restored after a swing
+
+    void Awake()
+    {
+        Mana = 0f;   // earned by hitting
+        anim = GetComponentInChildren<Animator>();
+        if (anim) animMode = anim.updateMode;
+        if (anim)
+            foreach (var t in anim.GetComponentsInChildren<Transform>())
+                if (t.name.EndsWith("RightArm")) arm = t; else if (t.name.EndsWith("RightHand")) hand = t;
+        if (!arm || !hand) Debug.LogWarning("[Focus] no RightArm/RightHand bones: the arm will not follow cuts", this);
+    }
+
+    // After the Animator posed the body: sweep the sword arm from where the drag began to where it ended,
+    // hold, then hand the arm back to the clip.
+    void LateUpdate()
+    {
+        float t = Time.unscaledTime - swingStart, end = swingTime + swingHold;
+        if (t > end + 0.15f)
+        {
+            if (anim && anim.updateMode != animMode) anim.updateMode = animMode;
+            return;
+        }
+        if (!arm || !hand) return;
+        float w = t < end ? 1f : 1f - (t - end) / 0.15f;   // full while swinging and holding, then fades out
+        Vector3 target = Vector3.Lerp(swingFrom, swingTo, Mathf.SmoothStep(0f, 1f, t / swingTime));
+        Quaternion turn = Quaternion.FromToRotation(hand.position - arm.position, target - arm.position);
+        arm.rotation = Quaternion.Slerp(Quaternion.identity, turn, w) * arm.rotation;
+    }
+
     void OnDisable() { Exit(); }
+
+    /// Normal attacks fill the bar; nothing is gained while Focus is open.
+    public void Gain(float amount) { if (!Active) Mana = Mathf.Min(maxMana, Mana + amount); }
+
+    /// Full bar at once (the boss just died: time to cut its wreck apart).
+    public void Refill() => Mana = maxMana;
 
     void Update()
     {
         var kb = Keyboard.current; var ms = Mouse.current; var gp = Gamepad.current;
         bool held = (kb != null && kb.qKey.isPressed) || (gp != null && gp.leftTrigger.isPressed);
 
-        if (held && !Active && Mana > 0f) Enter();
+        // a fresh press is needed to enter: holding Q after it ran dry must not flicker back in on every bit of regen
+        bool pressed = (kb != null && kb.qKey.wasPressedThisFrame) || (gp != null && gp.leftTrigger.wasPressedThisFrame);
+        if (pressed && !Active && Mana >= maxMana) Enter();
+        if (Active) Mana = Mathf.Max(0f, Mana - manaDrain * Time.unscaledDeltaTime);   // real time: game time is at 5%
         if (Active && (!held || Mana <= 0f)) Exit();
         if (!Active) { Mana = Mathf.Min(maxMana, Mana + manaRegen * Time.deltaTime); return; }
 
@@ -115,6 +164,14 @@ public class ArcaneFocus : MonoBehaviour
         if (Vector3.Dot(Vector3.Cross(up, fwd), pb - pa) < 0f) up = -up;   // arc runs from where the drag started
         float radius = Mathf.Max(1.5f, Vector3.Distance(pa, pb) * 0.5f);
         Juice.SlashArc((pa + pb) * 0.5f, Quaternion.LookRotation(fwd, up), radius, Color.white, 0.3f, 0f);
+        // swing: an attack clip on the upper body, played in real time so it is not frozen by the slow-mo,
+        // and the arm pulled along the drawn line (LateUpdate)
+        swingFrom = pa; swingTo = pb; swingStart = Time.unscaledTime;
+        if (anim)
+        {
+            anim.updateMode = AnimatorUpdateMode.UnscaledTime;
+            anim.CrossFadeInFixedTime("Attack" + (swings++ % 4 + 1), 0.03f, 1, 0f);
+        }
         Sfx.Play("slice", transform.position, 1f, 1f, 0.12f);
         int cut = 0;
         // pieces first: pieces that enemies break into during this slice must not be cut in the same slice
@@ -126,6 +183,23 @@ public class ArcaneFocus : MonoBehaviour
             Bleed(r.bounds.center, plane, 0.6f);   // re-cutting a piece
             MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
             Destroy(p.gameObject);
+        }
+        foreach (var c in FindObjectsByType<SliceCorpse>())
+        {
+            var rs = c.GetComponentsInChildren<Renderer>();
+            if (rs.Length == 0) continue;
+            Bounds bb = rs[0].bounds; foreach (var r in rs) bb.Encapsulate(r.bounds);
+            Vector3 half = Vector3.up * bb.extents.y * 0.5f;   // a lying body: center, upper and lower half
+            bool onLine = HitsPoint(cam, bb.center, a, b) || HitsPoint(cam, bb.center + half, a, b) || HitsPoint(cam, bb.center - half, a, b);
+            if (!InReach(bb.center) || !onLine || !CutApart(c.transform, plane)) continue;
+            cut++;
+            Sfx.Play("sever", bb.center);
+            Bleed(bb.center, plane, 3f);
+            Juice.Popup(bb.center + Vector3.up * 1.5f, "SEVERED", new Color(0.8f, 0.05f, 0.05f), 34);
+            Juice.Impact(0f, 0.6f);
+            Juice.ComboHit();
+            Debug.Log("[Focus] cut the boss's corpse apart", this);
+            Destroy(c.gameObject);
         }
         foreach (var e in FindObjectsByType<EnemyFollow>(FindObjectsSortMode.None))
         {
@@ -158,24 +232,7 @@ public class ArcaneFocus : MonoBehaviour
     /// False if the plane misses the enemy's body (the screen-line test is only approximate).
     bool Sever(EnemyFollow e, Plane plane)
     {
-        Vector3 an = new Vector3(Mathf.Abs(plane.normal.x), Mathf.Abs(plane.normal.y), Mathf.Abs(plane.normal.z));
-        bool crosses = false;
-        foreach (var r in e.GetComponentsInChildren<Renderer>())
-            if (Mathf.Abs(plane.GetDistanceToPoint(r.bounds.center)) <= Vector3.Dot(an, r.bounds.extents)) crosses = true;
-        if (!crosses) return false;
-
-        foreach (var mf in e.GetComponentsInChildren<MeshFilter>())
-            if (mf.TryGetComponent(out Renderer r))
-                MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
-
-        // skinned models: bake the current pose, then cut that. Skinned bakes come out world-sized already;
-        // useScale=true would apply the renderer's scale again (imported rigs with scale 100 -> giant pieces).
-        foreach (var sm in e.GetComponentsInChildren<SkinnedMeshRenderer>())
-        {
-            var baked = new Mesh(); sm.BakeMesh(baked, false);
-            var t = sm.transform;
-            MeshSlicer.Spawn(baked, Matrix4x4.TRS(t.position, t.rotation, Vector3.one), sm.sharedMaterial, plane, pieceForce);
-        }
+        if (!CutApart(e.transform, plane)) return false;
         Vector3 c = e.transform.position + Vector3.up;
         Bleed(c, plane, 3f);   // the big spray: both sides of the cut
         Juice.Blood(c, Vector3.up, 2f);
@@ -186,6 +243,27 @@ public class ArcaneFocus : MonoBehaviour
         e.noRagdoll = true;
         e.Kill();
         return true;
+    }
+
+    /// Cuts every mesh under root along the plane into pieces (the caller removes root).
+    /// False if the plane misses every renderer (the screen-line test is only approximate).
+    bool CutApart(Transform root, Plane plane)
+    {
+        bool crosses = false;
+        foreach (var r in root.GetComponentsInChildren<Renderer>()) if (Crosses(plane, r.bounds)) crosses = true;
+        if (!crosses) return false;
+
+        bool cutAny = false;
+        foreach (var mf in root.GetComponentsInChildren<MeshFilter>())
+            if (mf.TryGetComponent(out Renderer r))
+            {
+                MeshSlicer.Spawn(mf.sharedMesh, mf.transform.localToWorldMatrix, r.sharedMaterial, plane, pieceForce);
+                cutAny = true;
+            }
+
+        // skinned models: each side keeps its bones and falls as its own ragdoll
+        // (false = mesh not Read/Write: then nothing was cut and the enemy must not just vanish)
+        return SkinSlicer.Cut(root, plane, pieceForce) || cutAny;
     }
 
     // The line cuts an enemy if it passes near its feet, chest or head on screen.
@@ -235,7 +313,8 @@ public class ArcaneFocus : MonoBehaviour
         if (Time.unscaledTime < flashUntil) Line(lastA, lastB, new Color(0.9f, 0.05f, 0.05f), 5f);
         Vector2 g = new Vector2(cursor.x, Screen.height - cursor.y);
         GUI.DrawTexture(new Rect(g.x - 4, g.y - 4, 8, 8), Texture2D.whiteTexture);
-        GUI.Label(new Rect(Screen.width / 2 - 80, 20, 200, 24), "ARCANE FOCUS - drag & release to cut");
+        Hud.Text(new Rect(0, 24, Screen.width, 50), "ARCANE FOCUS", 40, new Color(1f, 0.25f, 0.2f));
+        Hud.Text(new Rect(0, 66, Screen.width, 30), "DRAG & RELEASE TO CUT", 22, new Color(1f, 1f, 1f, 0.8f));
     }
 
     static void Line(Vector2 a, Vector2 b, Color col, float w)

@@ -8,7 +8,7 @@ public class SlicePiece : MonoBehaviour
     [Tooltip("Seconds the cut face keeps spurting after the piece is severed.")] public float spurtTime = 2.5f;
     [Tooltip("Speed (m/s) a piece gets when the player walks into it.")] public float kick = 2.5f;
     [HideInInspector] public Vector3 localCut;   // cut-face direction in the piece's local space
-    float left, next, kickCd;
+    float left, next, kickCd, thudCd;
     Rigidbody rb;
     static PlayerMovement player;
     static Collider playerCol;
@@ -34,6 +34,15 @@ public class SlicePiece : MonoBehaviour
         rb.AddForce(away * kick + Vector3.up * kick * 0.4f, ForceMode.VelocityChange);
         rb.AddTorque(Random.insideUnitSphere * kick, ForceMode.VelocityChange);
         kickCd = 0.4f;
+    }
+
+    // thud when the piece lands or bounces hard; quiet rolls and slides make no sound
+    void OnCollisionEnter(Collision c)
+    {
+        float v = c.relativeVelocity.magnitude;
+        if (v < 1.5f || Time.time < thudCd) return;
+        thudCd = Time.time + 0.15f;
+        Sfx.Play("piece_" + Random.Range(1, 4), c.GetContact(0).point, Mathf.Clamp01(v / 8f), 1f, 0.1f);
     }
 
     void Update()
