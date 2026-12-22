@@ -196,6 +196,27 @@ S.fall_wind = () => { const d = 2.2, o = buf(d), n = o.length;
   add(o, noise(d, 'bp', sweep(1300, 3400, 1.3), 18, swell), 0, 0.5);        // the whistle: a narrow band riding up
   for (let i = 0; i < n; i++) o[i] *= 0.85 + 0.15 * Math.sin(TAU * 5.5 * i / SR + Math.sin(TAU * 0.7 * i / SR) * 3);   // buffeting
   return o; };
+// robot theme (appended: the shared seed stays the same for every sound above)
+// armour struck: a hard tick, a ring of thick-plate partials, a dull body thump
+S.metal_hit = () => { const o = buf(0.5);
+  add(o, noise(0.01, 'hp', () => 3500, 0.7, E(0.05, 3)), 0, 1);
+  add(o, metal(0.45, [[420, 0.5, 0.18], [1130, 0.4, 0.12], [1870, 0.3, 0.08], [2950, 0.2, 0.05], [433, 0.3, 0.2]]), 0, 0.8);
+  add(o, tone(0.1, sweep(140, 60, 0.5), E(0.01, 2.5)), 0, 0.6);
+  return room(sat(o, 2), 0.2, 0.3); };
+// servo: a geared motor whine that rises and settles, with a buzzy gear edge
+S.servo = () => { const d = 0.2, o = tone(d, bell(380, 900, 650), E(0.15, 1.5)), g = tone(d, bell(760, 1800, 1300), E(0.15, 1.5));
+  for (let i = 0; i < o.length; i++) o[i] = o[i] * 0.7 + Math.sign(g[i]) * Math.abs(g[i]) * 0.25;
+  return add(o, noise(d, 'bp', bell(900, 2400, 1500), 4, E(0.15, 1.5)), 0, 0.3); };
+// jet burst: ignition pop, a roaring flame that fades, low rumble under it
+S.thruster = () => { const o = buf(0.5);
+  add(o, noise(0.015, 'bp', () => 1500, 0.8, E(0.05, 3)), 0, 0.8);
+  add(o, noise(0.45, 'bp', sweep(1200, 500, 0.6), 0.9, E(0.04, 1.6)), 0, 1);
+  add(o, noise(0.45, 'lp', sweep(400, 120), 0.8, E(0.04, 1.6)), 0, 0.9);
+  add(o, tone(0.3, sweep(70, 45), E(0.02, 2)), 0, 0.5);
+  return sat(o, 1.8); };
+// UI: a short blip, and a two-note rising confirm
+S.ui_click = () => sat(tone(0.05, () => 1800, E(0.02, 3)), 2.5);
+S.ui_confirm = () => add(add(buf(0.22), sat(tone(0.08, () => 880, E(0.02, 2)), 2)), sat(tone(0.14, () => 1320, E(0.02, 2)), 2), 0.07, 1);
 
 function wav(file, x, peak) {
   let m = 0; for (const v of x) m = Math.max(m, Math.abs(v));
@@ -212,6 +233,7 @@ function wav(file, x, peak) {
 const PEAK = { swing: 0.55, swing_heavy: 0.7, dodge: 0.4, focus_enter: 0.7, focus_exit: 0.5,
   step_1: 0.35, step_2: 0.35, step_3: 0.35, step_4: 0.35, jump: 0.45, jump_air: 0.4, land: 0.6,
   blood_1: 0.35, blood_2: 0.35, blood_3: 0.35, piece_1: 0.6, piece_2: 0.6, piece_3: 0.6,
-  dash_air: 0.7, gatling_spin: 0.7, gatling_shot: 0.55, fall_wind: 0.6 };
+  dash_air: 0.7, gatling_spin: 0.7, gatling_shot: 0.55, fall_wind: 0.6,
+  metal_hit: 0.75, servo: 0.3, thruster: 0.6, ui_click: 0.35, ui_confirm: 0.4 };
 const out = process.argv[2]; fs.mkdirSync(out, { recursive: true });
 for (const k of Object.keys(S)) { const x = S[k](); wav(path.join(out, k + '.wav'), x, PEAK[k] || 0.9); console.log(k.padEnd(12), (x.length / SR).toFixed(2) + 's'); }

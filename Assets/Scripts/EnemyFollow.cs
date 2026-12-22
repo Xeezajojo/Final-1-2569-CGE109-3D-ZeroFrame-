@@ -123,6 +123,7 @@ public class EnemyFollow : MonoBehaviour
     public void SetMaxHp(int value) { hp = maxHp = value; }
 
     [Tooltip("Speed the ragdoll is thrown away from the player on death.")] public float ragdollPush = 6f;
+    [Tooltip("Boss only: seconds (game time) its wreck stands to be cut apart in Focus before it blows apart.")] public float wreckTime = 3f;
     /// Set by blade-mode severing: the cut pieces replace the body, so no ragdoll.
     [HideInInspector] public bool noRagdoll;
 
@@ -137,7 +138,8 @@ public class EnemyFollow : MonoBehaviour
     public void Die()
     {
         Vector3 c = transform.position + Vector3.up * cc.height * 0.5f * transform.localScale.y;
-        Juice.Blood(c, Vector3.up, boss ? 6f : 2.5f);
+        if (boss) Juice.Sparks(c, Vector3.up, new Color(1f, 0.65f, 0.25f), 40);   // the mech sparks, it does not bleed
+        else Juice.Blood(c, Vector3.up, 2.5f);
         Juice.Dust(transform.position, Vector3.zero, boss ? 24 : 10, boss ? 1.6f : 1f);   // the body hits the floor
         Sfx.Play("death", c, boss ? 1f : 0.7f, boss ? 0.7f : 1f);
         Juice.Impact(boss ? 0.25f : 0.08f, boss ? 1f : 0.35f);
@@ -148,9 +150,19 @@ public class EnemyFollow : MonoBehaviour
         {
             Vector3 away = target ? Vector3.ProjectOnPlane(transform.position - target.position, Vector3.up).normalized : -visual.forward;
             visual.localScale = baseScale;   // not mid-squash
-            float push = boss ? ragdollPush * 0.4f : ragdollPush;   // the boss is heavy: it drops near where it died
-            Ragdoll.Spawn(visual, away * push + Vector3.up * push * 0.4f, boss ? 20f : 6f);
-            if (boss) visual.gameObject.AddComponent<SliceCorpse>();   // the fallen boss can still be cut apart in Focus
+            if (boss)
+            {
+                // a robot: no jointed ragdoll (it stretched the rigid parts). It freezes standing as a wreck that
+                // Focus can cut apart; left alone it blows apart into rigid pieces (MechWreck -> Ragdoll.Shatter).
+                visual.SetParent(null, true);
+                foreach (var a in visual.GetComponentsInChildren<Animator>()) a.enabled = false;
+                foreach (var r in visual.GetComponentsInChildren<Renderer>()) r.SetPropertyBlock(null);   // drop the hit-flash tint
+                visual.gameObject.AddComponent<SliceCorpse>();
+                var wreck = visual.gameObject.AddComponent<MechWreck>();
+                wreck.life = wreckTime;
+                wreck.push = away * ragdollPush * 0.3f;
+            }
+            else Ragdoll.Spawn(visual, away * ragdollPush + Vector3.up * ragdollPush * 0.4f, 6f);
         }
         Destroy(gameObject);
     }
@@ -292,11 +304,12 @@ public class EnemyFollow : MonoBehaviour
         HitboxService.Check(center, attackSize, visual.rotation, hit =>
         {
             var p = hit.GetComponentInParent<PlayerMovement>();
-            if (!p || parriedBy) return;
+            if (!p || parriedBy || p.CurrentState == PlayerMovement.State.Dodge) return;   // dodge i-frames, same rule as BossBullet
             if (p.TryParry()) { parriedBy = p; return; }
             p.Knock(visual.forward, knock);
             p.Hurt(finisher ? finisherDamage : attackDamage);
             Sfx.Play("hurt", p.transform.position, finisher ? 1f : 0.75f);
+            Sfx.Play("metal_hit", p.transform.position, 0.6f, 0.8f, 0.1f);   // the player is armour too
             Juice.Impact(finisher ? 0.1f : 0.04f, finisher ? 0.6f : 0.25f);
             Juice.ScreenFlash(new Color(1f, 0.1f, 0.05f, 0.25f), 0.15f);   // the player got hit
             Juice.Blood(hit.ClosestPoint(center), visual.forward, 0.8f);

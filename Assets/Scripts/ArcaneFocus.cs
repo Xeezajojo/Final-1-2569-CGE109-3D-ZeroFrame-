@@ -86,6 +86,9 @@ public class ArcaneFocus : MonoBehaviour
     /// Normal attacks fill the bar; nothing is gained while Focus is open.
     public void Gain(float amount) { if (!Active) Mana = Mathf.Min(maxMana, Mana + amount); }
 
+    /// Full bar at once (the boss just died: time to cut its wreck apart).
+    public void Refill() => Mana = maxMana;
+
     void Update()
     {
         var kb = Keyboard.current; var ms = Mouse.current; var gp = Gamepad.current;

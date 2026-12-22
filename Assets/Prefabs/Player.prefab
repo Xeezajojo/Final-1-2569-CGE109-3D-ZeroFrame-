@@ -89,7 +89,7 @@ MonoBehaviour:
   attackCooldown: 0.3
   attackSize: {x: 2, y: 2, z: 2.5}
   attackReach: 1.5
-  heavyDamage: 30
+  heavyDamage: 40
   heavyCooldown: 0.9
   heavyWindup: 0.25
   heavySize: {x: 2.5, y: 2, z: 3}

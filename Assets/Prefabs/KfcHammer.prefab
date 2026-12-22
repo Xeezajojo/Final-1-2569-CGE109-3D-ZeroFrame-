@@ -87,8 +87,8 @@ MonoBehaviour:
   comboGap: 0.2
   attackSize: {x: 2.4, y: 2, z: 2.6}
   attackKnock: 5
-  attackDamage: 14
-  finisherDamage: 25
+  attackDamage: 10
+  finisherDamage: 18
   parriedStun: 1.5
   alternateSwings: 0
   hp: 50

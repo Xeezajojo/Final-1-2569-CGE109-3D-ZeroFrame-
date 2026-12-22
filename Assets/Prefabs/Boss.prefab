@@ -175,13 +175,13 @@ MonoBehaviour:
   spinUpTime: 0.9
   fireTime: 3.5
   fireRate: 14
-  gatlingTurnSpeed: 20
-  gatlingCatchUp: 1
+  gatlingTurnSpeed: 32
+  gatlingCatchUp: 1.6
   gatlingSnapAngle: 60
   gatlingJitter: 3
   bulletSpeed: 24
   bulletKnock: 0.8
-  reloadTime: 5
+  reloadTime: 3
   damageToDown: 60
   downsToKill: 4
   downTime: 4

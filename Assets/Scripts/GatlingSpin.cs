@@ -13,7 +13,31 @@ public class GatlingSpin : MonoBehaviour
     Transform[] spin;
     Vector3[] pos0; Quaternion[] rot0;
     Vector3 axis, pivot;   // in the barrels' parent space
-    float speed, angle;
+    Vector3 half;          // pivot -> one end of the bundle, parent space
+    float speed, angle, kick;
+    [Tooltip("How far (parent units) one round shoves the barrels back; it springs back in ~0.05 s.")] public float recoil = 0.04f;
+
+    public bool HasMuzzle => enabled && spin != null && spin.Length > 0 && spin[0];
+
+    /// World position of the barrels' tip. The bundle spins around its long axis, so the tip stays put while
+    /// the barrels turn; the tip is the end farther from the boss's centre (the barrels stick out of the body).
+    public Vector3 Muzzle => End(TipSign());
+
+    /// One round fired: the barrels jolt back along their axis and settle.
+    public void Kick() => kick = recoil;
+
+    Vector3 End(float sign)
+    {
+        var p = spin[0].parent;
+        Vector3 local = pivot + half * sign;
+        return p ? p.TransformPoint(local) : local;
+    }
+
+    float TipSign()
+    {
+        Vector3 c = transform.position;
+        return (End(1f) - c).sqrMagnitude >= (End(-1f) - c).sqrMagnitude ? 1f : -1f;
+    }
 
     void Start()
     {
@@ -30,6 +54,7 @@ public class GatlingSpin : MonoBehaviour
         Transform t0 = spin[0];
         axis = (t0.localRotation * Vector3.Scale(t0.localScale, local)).normalized;
         pivot = t0.localPosition + t0.localRotation * Vector3.Scale(t0.localScale, b.center);
+        half = t0.localRotation * Vector3.Scale(t0.localScale, Vector3.Scale(local, b.extents));
         pos0 = new Vector3[spin.Length]; rot0 = new Quaternion[spin.Length];
         for (int i = 0; i < spin.Length; i++) if (spin[i]) { pos0[i] = spin[i].localPosition; rot0[i] = spin[i].localRotation; }
     }
@@ -40,14 +65,16 @@ public class GatlingSpin : MonoBehaviour
         float target = firing ? maxSpeed : 0f;
         float rate = firing ? maxSpeed / Mathf.Max(0.05f, brain.spinUpTime) : maxSpeed / Mathf.Max(0.05f, spinDown);
         speed = Mathf.MoveTowards(speed, target, rate * Time.deltaTime);
-        if (speed <= 0f && angle == 0f) return;
+        kick = Mathf.MoveTowards(kick, 0f, recoil * 20f * Time.deltaTime);
+        if (speed <= 0f && angle == 0f && kick <= 0f) return;
         angle = Mathf.Repeat(angle + speed * Time.deltaTime, 360f);
         var q = Quaternion.AngleAxis(angle, axis);
+        Vector3 back = kick > 0f ? -half.normalized * TipSign() * kick : Vector3.zero;   // recoil: away from the tip
         for (int i = 0; i < spin.Length; i++)
         {
             if (!spin[i]) continue;
             spin[i].localRotation = q * rot0[i];
-            spin[i].localPosition = pivot + q * (pos0[i] - pivot);
+            spin[i].localPosition = pivot + q * (pos0[i] - pivot) + back;
         }
     }
 }

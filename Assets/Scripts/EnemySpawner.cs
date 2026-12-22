@@ -17,7 +17,7 @@ public class EnemySpawner : MonoBehaviour
     public LayerMask groundMask = ~0;
 
     [Header("Pace")]
-    public int maxAlive = 6;
+    public int maxAlive = 4;
     public float minInterval = 2f;
     public float maxInterval = 4f;
     public float firstDelay = 1.5f;
@@ -26,6 +26,8 @@ public class EnemySpawner : MonoBehaviour
     [Tooltip("Enemies per wave. The LAST entry is the boss wave (spawns that many bosses).")]
     public int[] waveCounts = { 3, 5, 8, 1 };
     [Tooltip("Seconds of rest between waves.")] public float wavePause = 4f;
+    [Tooltip("Fraction of the player's max HP restored when a wave is cleared.")]
+    [Range(0f, 1f)] public float waveHeal = 0.3f;
 
     [Header("Enemy")]
     [Tooltip("Empty = build the placeholder enemy (same layout as Tools > Create Enemy).")]
@@ -36,7 +38,7 @@ public class EnemySpawner : MonoBehaviour
     [Header("Boss")]
     [Tooltip("Empty = placeholder enemy scaled up by bossScale.")]
     public GameObject bossPrefab;
-    [Tooltip("0 = keep the prefab's own HP.")] public int bossHp = 300;
+    [Tooltip("Unused by BossBrain bosses: they die by damageToDown x downsToKill, not HP. Only a placeholder boss (no BossBrain) uses it.")] public int bossHp = 300;
     public float bossScale = 2f;
 
     [Header("Debug")]
@@ -85,7 +87,7 @@ public class EnemySpawner : MonoBehaviour
             }
         }
 
-        if (Waves.Cleared(alive.Count)) { NextWave(wavePause); return; }
+        if (Waves.Cleared(alive.Count)) { player.Heal(Mathf.RoundToInt(player.maxHp * waveHeal)); NextWave(wavePause); return; }
 
         timer -= Time.deltaTime;
         if (timer > 0f || !Waves.CanSpawn || alive.Count >= maxAlive) return;

@@ -28,6 +28,8 @@ public class Juice : MonoBehaviour
     /// Camera offset to add every frame. Zero when calm.
     public static Vector3 ShakeOffset => instance ? instance.CurrentOffset() : Vector3.zero;
     public static int Combo => instance ? instance.combo : 0;
+    public static float ComboLeft01 => instance ? Mathf.Clamp01(instance.comboLeft / instance.comboWindow) : 0f;   // HUD timer bar
+    public static float ComboPop => instance ? instance.comboPop : 0f;
 
     /// hitstop: real seconds to freeze the game. shake: trauma added (0..1).
     public static void Impact(float hitstop, float shake)
@@ -249,7 +251,7 @@ public class Juice : MonoBehaviour
         blood = MakeParticles("Blood", 2.2f, SoftTexture(t => t < 0.75f ? 1f : (1f - t) * 4f), false, Color.white, Shrink);
         return blood;
     }
-    GUIStyle popupStyle, comboStyle;
+    GUIStyle popupStyle;
 
     void Awake() { instance = this; }
 
@@ -296,6 +298,7 @@ public class Juice : MonoBehaviour
     // Hitstop beats slow-mo beats normal. Hands time back exactly once when both run out.
     void ApplyTime()
     {
+        if (Hud.Paused) return;   // a menu froze time: leave it frozen
         if (ArcaneFocus.Active) { ownsTime = false; return; }
         if (hitstopLeft > 0f) { Time.timeScale = 0f; ownsTime = true; }
         else if (slowLeft > 0f) { Time.timeScale = slowScale; Time.fixedDeltaTime = 0.02f * slowScale; ownsTime = true; }
@@ -424,18 +427,7 @@ public class Juice : MonoBehaviour
             GUI.color = Color.white;
         }
 
-        if (combo >= 2)
-        {
-            comboStyle ??= new GUIStyle(GUI.skin.label) { font = Hud.Font, alignment = TextAnchor.MiddleRight };
-            comboStyle.fontSize = Mathf.RoundToInt(42 * (1f + 0.35f * comboPop));
-            var r = new Rect(Screen.width - 330, Screen.height * 0.3f, 300, 60);
-            float alpha = Mathf.Clamp01(comboLeft / 0.5f);   // fades in the last half second
-            comboStyle.normal.textColor = new Color(0f, 0f, 0f, alpha);
-            GUI.Label(new Rect(r.x + 3, r.y + 3, r.width, r.height), $"{combo} HITS", comboStyle);
-            float heat = Mathf.Clamp01(combo / 25f);
-            comboStyle.normal.textColor = new Color(Mathf.Lerp(0.95f, 0.75f, heat), Mathf.Lerp(0.95f, 0.05f, heat), Mathf.Lerp(0.95f, 0.05f, heat), alpha); // white -> crimson as it grows
-            GUI.Label(r, $"{combo} HITS", comboStyle);
-        }
+        // the combo counter is drawn by Hud (cockpit panel) from Combo / ComboLeft01 / ComboPop
 
         var cam = Camera.main;
         if (!cam || popups.Count == 0) return;

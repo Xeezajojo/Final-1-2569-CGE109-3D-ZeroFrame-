@@ -514,7 +514,7 @@ MonoBehaviour:
   groundMask:
     serializedVersion: 2
     m_Bits: 4294967295
-  maxAlive: 6
+  maxAlive: 4
   minInterval: 2
   maxInterval: 4
   firstDelay: 1.5

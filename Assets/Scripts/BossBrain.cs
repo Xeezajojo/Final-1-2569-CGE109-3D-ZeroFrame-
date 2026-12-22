@@ -88,16 +88,16 @@ public class BossBrain : MonoBehaviour
     [Tooltip("Seconds of continuous fire.")] public float fireTime = 3.5f;
     [Tooltip("Bullets per second.")] public float fireRate = 14f;
     [Tooltip("Base swing speed of the stream after the player (deg/s).")]
-    public float gatlingTurnSpeed = 20f;
+    public float gatlingTurnSpeed = 32f;
     [Tooltip("Extra swing speed per degree the gun is off the player. The further off, the faster it catches up, so going behind it is " +
              "no hiding spot (180 deg off -> ~200 deg/s), but a sideways sprint (~40 deg/s at 14 m) still stays ~20 deg ahead of the stream.")]
-    public float gatlingCatchUp = 1f;
+    public float gatlingCatchUp = 1.6f;
     [Tooltip("Further off than this (e.g. the player got behind it) and it snaps round at full turnSpeed.")]
     public float gatlingSnapAngle = 60f;
     [Tooltip("Random spread of each bullet (degrees).")] public float gatlingJitter = 3f;
     public float bulletSpeed = 24f;
     [Tooltip("Knock per bullet: small, there are many.")] public float bulletKnock = 0.8f;
-    [Tooltip("Stands still and open after shooting: the time to run in and hit it.")] public float reloadTime = 5f;
+    [Tooltip("Stands still and open after shooting: the time to run in and hit it.")] public float reloadTime = 3f;
 
     [Header("Down")]
     [Tooltip("Damage needed to knock the boss down.")] public int damageToDown = 60;
@@ -128,11 +128,18 @@ public class BossBrain : MonoBehaviour
     Animator anim;       // optional: states Idle, Walk, Shoot
     string animCur;
     Vector3 lastPos;
+    GatlingSpin gatling;
+    bool strikePending;   // in Strike: the punch waits for the clip's OnHitFrame event
+    float strikeLead = 0.15f;   // seconds from the start of the Strike clip to its OnHitFrame (read from the clip)
 
     void Awake()
     {
         anim = GetComponentInChildren<Animator>();
-        gameObject.AddComponent<GatlingSpin>();   // spins the mech's barrels while it shoots (does nothing on a body without them)
+        HitFrameRelay.Attach(anim, transform);
+        if (anim && anim.runtimeAnimatorController)
+            foreach (var c in anim.runtimeAnimatorController.animationClips)
+                if (c.name == "Strike") foreach (var ev in c.events) if (ev.functionName == "OnHitFrame") strikeLead = ev.time;
+        gatling = gameObject.AddComponent<GatlingSpin>();   // spins the mech's barrels while it shoots (does nothing on a body without them)
         follow = GetComponent<EnemyFollow>();
         cc = GetComponent<CharacterController>();
         follow.followPlayer = false;                   // this script moves the boss
@@ -165,7 +172,11 @@ public class BossBrain : MonoBehaviour
         if (Cycle.Dead)
         {
             Debug.Log("[Boss] DEAD", this);
-            Juice.Popup(Head, "EXECUTED", new Color(0.75f, 0.02f, 0.02f), 40);
+            Juice.Popup(Head, "SHUTDOWN", new Color(1f, 0.6f, 0.2f), 40);
+            Juice.Popup(Head + Vector3.up, "FINISH IT  [Q]", Color.white, 30);
+            // the wreck stands for a few seconds (EnemyFollow.Die -> MechWreck): a full Focus bar to cut it apart
+            var focus = player ? player.GetComponent<ArcaneFocus>() : null;
+            if (focus) focus.Refill();
             follow.Die();
             return;
         }
@@ -174,7 +185,7 @@ public class BossBrain : MonoBehaviour
             Debug.Log("[Boss] DOWN", this);
             Juice.Popup(Head, Cycle.IsFinalDown ? "END IT" : "BROKEN", new Color(0.9f, 0.9f, 0.9f), 34);
             Juice.Impact(0.18f, 0.7f);
-            Juice.Blood(Head - Vector3.up, Vector3.up, 2f);
+            Juice.Sparks(Head - Vector3.up, Vector3.up, new Color(1f, 0.65f, 0.25f), 30);   // a robot: sparks, not blood
             Juice.ScreenFlash(new Color(0.3f, 0f, 0f, 0.3f), 0.25f);
             Juice.FovKick(5f);
             follow.Flash(new Color(0.55f, 0.55f, 0.6f), downTime);  // drained grey while it can be punished
@@ -183,7 +194,7 @@ public class BossBrain : MonoBehaviour
         else if (wasDown)                                          // hit while down: gets up and goes on
         {
             Juice.Popup(Head, $"{Cycle.DownHits}/{Cycle.downsToKill}", new Color(0.8f, 0.05f, 0.05f), 32);
-            Juice.Blood(Head - Vector3.up, Vector3.up, 3f);
+            Juice.Sparks(Head - Vector3.up, Vector3.up, new Color(1f, 0.65f, 0.25f), 40);
             Juice.Impact(0.15f, 0.6f);
             if (Phase == 2 && phaseBefore == 1)
             {
@@ -234,7 +245,8 @@ public class BossBrain : MonoBehaviour
                 if (timer <= 0f)
                 {
                     if (--left > 0) NextDash(dir);
-                    else if (Phase == 2) Enter(State.BackDash, backDashMaxTime);
+                    // phase 2: hugging it no longer keeps you safe from the gun; close in and it punches instead
+                    else if (Phase == 2 && dist >= strafeDistance) Enter(State.BackDash, backDashMaxTime);
                     else Enter(State.Charge, chargeMaxTime);
                 }
                 break;
@@ -242,7 +254,7 @@ public class BossBrain : MonoBehaviour
                 Face(dir);
                 if (dist <= attackRange || timer <= 0f)
                 {
-                    follow.Flash(Glow, windupTime);                // white = parry now-ish
+                    follow.Flash(Glow, windupTime + strikeLead);   // white until the punch connects = parry now-ish
                     Juice.Sparks(Head, Vector3.up, Color.white, 6);
                     Enter(State.Windup, windupTime);
                 }
@@ -253,13 +265,14 @@ public class BossBrain : MonoBehaviour
                 if (dist > attackRange * 0.7f) Move(dir * 2f);      // creep in so the strike still reaches
                 if (timer <= 0f)
                 {
-                    Juice.SlashArc(transform.position + Vector3.up * 1.2f * transform.localScale.y, visual.rotation,
-                                   strikeReach + 1.5f, new Color(1f, 0.2f, 0.1f), 0.6f);
-                    if (!Strike()) Enter(State.Strike, strikeRecover);
+                    // the punch lands on the Strike clip's OnHitFrame (HitFrame); the timer is only the fallback
+                    strikePending = true;
+                    Enter(State.Strike, strikeLead + 0.1f + strikeRecover);
                 }
                 break;
             case State.Strike:
-                if (timer <= 0f) Strafe();
+                if (strikePending && timer <= strikeRecover) Punch();   // no event came (no Animator / interrupted)
+                else if (!strikePending && timer <= 0f) Strafe();
                 break;
             case State.BackDash:
                 Face(dir);
@@ -301,7 +314,9 @@ public class BossBrain : MonoBehaviour
         lastPos = transform.position;
         if (!anim || Time.deltaTime <= 0f) return;
         string clip;
-        if (Current == State.Shoot) clip = timer > fireTime ? "GunCharge" : "Shoot";
+        // GunCharge does not loop: it ends raised and aimed and holds that pose through the whole stream
+        // (the looping Shoot clip shook the gun). GatlingSpin adds a small recoil kick per round instead.
+        if (Current == State.Shoot) clip = "GunCharge";
         else if (Current == State.Windup) clip = "Windup";
         else if (Current == State.Strike) clip = "Strike";
         else if (moved.magnitude / Time.deltaTime <= 0.5f) clip = "Idle";
@@ -349,11 +364,27 @@ public class BossBrain : MonoBehaviour
         Enter(State.Shoot, spinUpTime + fireTime);
     }
 
-    // one Gatling round along the gun's facing (it lags the player), pitched to the player's chest height
+    /// Animation Event (via HitFrameRelay): the Strike clip's contact frame.
+    void HitFrame(AnimationEvent e)
+    {
+        if (Current == State.Strike && strikePending && e.animatorClipInfo.clip && e.animatorClipInfo.clip.name == "Strike") Punch();
+    }
+
+    void Punch()
+    {
+        strikePending = false;
+        Juice.SlashArc(transform.position + Vector3.up * 1.2f * transform.localScale.y, visual.rotation,
+                       strikeReach + 1.5f, new Color(1f, 0.2f, 0.1f), 0.6f);
+        if (!Strike()) timer = strikeRecover;   // parried: Strike() already set the reel time
+    }
+
+    // one Gatling round from the barrels' tip along the gun's facing (it lags the player), pitched to the player's chest height
     void Fire()
     {
         float s = transform.localScale.y;
-        Vector3 origin = transform.position + Vector3.up * 1.4f * s + visual.forward * 0.8f * s;
+        Vector3 origin = gatling && gatling.HasMuzzle ? gatling.Muzzle
+                       : transform.position + Vector3.up * 1.4f * s + visual.forward * 0.8f * s;
+        if (gatling) gatling.Kick();
         Vector3 to = player.position + Vector3.up - origin;
         float flat = Vector3.ProjectOnPlane(to, Vector3.up).magnitude;
         Vector3 aim = (visual.forward * flat + Vector3.up * to.y).normalized;
@@ -380,11 +411,12 @@ public class BossBrain : MonoBehaviour
         HitboxService.Check(center, strikeSize, visual.rotation, hit =>
         {
             var p = hit.GetComponentInParent<PlayerMovement>();
-            if (!p || parriedBy) return;
+            if (!p || parriedBy || p.CurrentState == PlayerMovement.State.Dodge) return;   // dodge i-frames, same rule as BossBullet
             if (p.TryParry()) { parriedBy = p; return; }
             p.Knock(visual.forward, knockback);
             p.Hurt(strikeDamage);
             Sfx.Play("hurt", p.transform.position, 1f, 0.85f);
+            Sfx.Play("metal_hit", p.transform.position, 0.8f, 0.7f, 0.1f);
             Juice.Impact(0.12f, 0.8f);
             Juice.ScreenFlash(new Color(1f, 0.1f, 0.05f, 0.35f), 0.25f);   // the player got hit
             Juice.Blood(hit.ClosestPoint(center), visual.forward, 1.5f);

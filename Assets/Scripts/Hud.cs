@@ -1,12 +1,30 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
-/// Game HUD (IMGUI, like the rest of the game's overlays): player HP + Focus, boss bar, enemy bars over heads,
-/// wave banners and GAME OVER. Bars juice: a white "damage trail" that holds then drains, shake + flash on loss,
-/// low-HP pulse. Created by PlayerMovement if the scene has none. Font: Resources/Fonts/BebasNeue-Regular (OFL).
+/// Game HUD (IMGUI, like the rest of the game's overlays): cockpit panel (armor, energy, cooldowns), combo,
+/// boss bar, enemy bars over heads, wave banners, and the menu screens (title, pause, victory, defeat) in one style.
+/// Bars juice: a white "damage trail" that holds then drains, shake + flash on loss, low-HP pulse.
+/// Created by PlayerMovement if the scene has none. Font: Resources/Fonts/BebasNeue-Regular (OFL, Latin only:
+/// it has no Thai glyphs, so any Thai text needs a Thai font such as Noto Sans Thai first).
 public class Hud : MonoBehaviour
 {
     public string bossTitle = "IRON WARDEN";
+
+    /// True while a menu has frozen the game (pause, victory). Juice leaves Time.timeScale alone then.
+    public static bool Paused { get; private set; }
+    /// The title screen's scene (MainMenu.cs). Pause / victory / defeat offer MAIN MENU when it is in the build.
+    public const string MenuScene = "MainMenu";
+
+    // statics survive Play-mode restarts when domain reload is off: start each Play clean
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics() { Paused = false; AudioListener.pause = false; }
+
+    enum Mode { Play, Pause, Victory, Defeat }
+    Mode mode;
+    float modeAt, savedScale = 1f, clearAt = -1f;
+    int sel;
+    public static readonly Color Cyan = new Color(0.35f, 0.9f, 1f), Amber = new Color(1f, 0.7f, 0.2f), Alert = new Color(1f, 0.18f, 0.12f);
 
     static Font font;
     public static Font Font => font ? font : font = Resources.Load<Font>("Fonts/BebasNeue-Regular");
@@ -64,8 +82,135 @@ public class Hud : MonoBehaviour
             else if (!w.AllClear && w.Wave != lastWave)
                 Banner(w.IsBoss ? "BOSS WAVE" : $"WAVE {w.Wave}", $"{w.Wave} / {w.Total}", w.IsBoss ? new Color(1f, 0.2f, 0.15f) : Color.white);
             lastWave = w.Wave; lastClear = w.AllClear;
+            // the boss's wreck must be cut or blown apart first: the victory screen freezes time
+            if (w.AllClear && clearAt < 0f && !FindAnyObjectByType<MechWreck>()) clearAt = now;
+        }
+
+        // --- screens ---
+        if (mode == Mode.Play)
+        {
+            if (deadAt >= 0f && now - deadAt > 1.2f) SetMode(Mode.Defeat);                  // after the death slow-mo
+            else if (clearAt >= 0f && now - clearAt > 2.4f && !player.Dead) Freeze(Mode.Victory);   // after the ALL CLEAR banner
+            else if (PausePressed() && player && !player.Dead) { Freeze(Mode.Pause); Sfx.PlayUI("ui_confirm"); }
+            return;
+        }
+        if (mode == Mode.Pause && PausePressed()) { Resume(); Sfx.PlayUI("ui_click"); return; }
+        var items = Items;
+        int pick = MenuNav(items, ref sel, modeAt);
+        if (pick >= 0) Choose(items[pick]);
+    }
+
+    // ---------------- screens ----------------
+
+    static bool HasMenuScene => Application.CanStreamedLevelBeLoaded(MenuScene);
+
+    string[] Items => mode switch
+    {
+        Mode.Pause => HasMenuScene ? new[] { "RESUME", "RESTART", "MAIN MENU" } : new[] { "RESUME", "RESTART", "QUIT" },
+        Mode.Victory => new[] { "PLAY AGAIN", HasMenuScene ? "MAIN MENU" : "QUIT" },
+        Mode.Defeat => new[] { "RETRY", HasMenuScene ? "MAIN MENU" : "QUIT" },
+        _ => new string[0],
+    };
+
+    static bool PausePressed()
+    {
+        var kb = Keyboard.current; var gp = Gamepad.current;
+        return (kb != null && kb.escapeKey.wasPressedThisFrame) || (gp != null && gp.startButton.wasPressedThisFrame);
+    }
+
+    void SetMode(Mode m) { mode = m; modeAt = Time.unscaledTime; sel = 0; }
+
+    /// Stops the world under a menu: time, audio, and the player's input (focus too, so Q / clicks do nothing).
+    void Freeze(Mode m)
+    {
+        SetMode(m);
+        if (Paused) return;
+        Paused = true;
+        savedScale = Time.timeScale;   // may be Focus or slow-mo time: given back on Resume
+        Time.timeScale = 0f;
+        AudioListener.pause = true;     // PlayUI sounds ignore this
+        if (player) player.enabled = false;
+        if (focus) focus.enabled = false;
+        Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+    }
+
+    void Resume()
+    {
+        SetMode(Mode.Play);
+        Paused = false;
+        Time.timeScale = savedScale;
+        AudioListener.pause = false;
+        if (player) player.enabled = true;
+        if (focus) focus.enabled = true;
+        Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false;
+    }
+
+    static void Restart() => Load(UnityEngine.SceneManagement.SceneManager.GetActiveScene().path);
+
+    /// Leaves the current scene with time and audio running again (a menu may have frozen them).
+    /// scene: a name or an Assets/... path. In the Editor a scene missing from the build list still loads by path.
+    public static void Load(string scene)
+    {
+        Paused = false; AudioListener.pause = false;
+        Time.timeScale = 1f; Time.fixedDeltaTime = 0.02f;
+#if UNITY_EDITOR
+        if (!Application.CanStreamedLevelBeLoaded(scene) && scene.EndsWith(".unity"))
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode(scene,
+                new UnityEngine.SceneManagement.LoadSceneParameters(UnityEngine.SceneManagement.LoadSceneMode.Single));
+            return;
+        }
+#endif
+        if (Application.CanStreamedLevelBeLoaded(scene)) UnityEngine.SceneManagement.SceneManager.LoadScene(scene);
+        else Debug.LogError($"[Hud] scene '{scene}' is not in the build's scene list (File > Build Profiles)");
+    }
+
+    public static void Quit()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
+    }
+
+    void Choose(string item)
+    {
+        Sfx.PlayUI("ui_confirm");
+        switch (item)
+        {
+            case "RESUME": Resume(); break;
+            case "RESTART": case "RETRY": case "PLAY AGAIN": Restart(); break;
+            case "MAIN MENU": Load(MenuScene); break;
+            case "QUIT": Quit(); break;
         }
     }
+
+    /// Menu navigation shared with MainMenu: keyboard (W/S, arrows, Enter/Space), gamepad (d-pad/stick, A)
+    /// and mouse (hover + click). Moves sel; returns the chosen item's index, or -1. Plays the UI sounds.
+    public static int MenuNav(string[] items, ref int sel, float shownAt)
+    {
+        if (Time.unscaledTime - shownAt < 0.4f) return -1;   // let the screen slam in; also eats the press that opened it
+        var kb = Keyboard.current; var gp = Gamepad.current; var ms = Mouse.current;
+        int move = 0;
+        if (kb != null) move += (kb.sKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame ? 1 : 0) - (kb.wKey.wasPressedThisFrame || kb.upArrowKey.wasPressedThisFrame ? 1 : 0);
+        if (gp != null) move += (gp.dpad.down.wasPressedThisFrame || gp.leftStick.down.wasPressedThisFrame ? 1 : 0) - (gp.dpad.up.wasPressedThisFrame || gp.leftStick.up.wasPressedThisFrame ? 1 : 0);
+        if (move != 0) { sel = (sel + move + items.Length) % items.Length; Sfx.PlayUI("ui_click"); }
+        if (ms != null)
+        {
+            Vector2 p = ms.position.ReadValue(); p.y = Screen.height - p.y;   // IMGUI is top-down
+            for (int i = 0; i < items.Length; i++)
+                if (ItemRect(i).Contains(p))
+                {
+                    if (sel != i) { sel = i; Sfx.PlayUI("ui_click", 0.6f); }
+                    if (ms.leftButton.wasPressedThisFrame) return i;
+                }
+        }
+        bool ok = (kb != null && (kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)) || (gp != null && gp.buttonSouth.wasPressedThisFrame);
+        return ok ? sel : -1;
+    }
+
+    public static Rect ItemRect(int i) => new Rect(Screen.width / 2f - 170f, Screen.height * 0.52f + i * 60f, 340f, 48f);
 
     // the boss "HP" is its downs: each down is one stagger meter's worth
     public static float BossRatio(BossCycle c)
@@ -90,11 +235,60 @@ public class Hud : MonoBehaviour
     {
         if (Event.current.type != EventType.Repaint) return;
         float now = Time.unscaledTime;
-        if (player) DrawPlayer(now);
+        DrawFrame();
+        if (player) { DrawPlayer(now); DrawCooldowns(); }
+        DrawCombo();
         if (boss && boss.Cycle != null && !boss.Cycle.Dead) DrawBoss(now);
         DrawEnemies(now);
         DrawWaves(now);
-        if (deadAt >= 0f) DrawGameOver(now - deadAt);
+        if (mode == Mode.Play && deadAt >= 0f) Rect(new Rect(0, 0, Screen.width, Screen.height), new Color(0.05f, 0f, 0f, Mathf.Clamp01((now - deadAt) / 1.2f) * 0.6f));
+        if (mode == Mode.Pause) DrawMenu(now - modeAt, "PAUSED", "SYSTEMS ON STANDBY", Cyan, 0.6f, Items, sel);
+        if (mode == Mode.Victory) DrawMenu(now - modeAt, "MISSION COMPLETE", "ALL HOSTILES DESTROYED", Amber, 0.6f, Items, sel);
+        if (mode == Mode.Defeat) DrawMenu(now - modeAt, "SYSTEM FAILURE", "ARMOR DEPLETED  -  PRESS  R  TO RETRY", Alert, 0.75f, Items, sel);
+    }
+
+    // cockpit glass: thin brackets in the screen corners
+    static void DrawFrame()
+    {
+        const float m = 14f;
+        Brackets(new Rect(m, m, Screen.width - m * 2, Screen.height - m * 2), new Color(Cyan.r, Cyan.g, Cyan.b, 0.25f), 46f, 2f);
+    }
+
+    // one style for every menu (MainMenu uses it too): dark glass, bracketed panel, big title slamming in, a list of items
+    public static void DrawMenu(float t, string title, string sub, Color accent, float dim, string[] items, int sel)
+    {
+        Rect(new Rect(0, 0, Screen.width, Screen.height), new Color(0.01f, 0.02f, 0.04f, Mathf.Clamp01(t / 0.3f) * dim));
+        // scanlines
+        for (float y = 0; y < Screen.height; y += 4f) Rect(new Rect(0, y, Screen.width, 1), new Color(accent.r, accent.g, accent.b, 0.03f));
+
+        float k = Mathf.Clamp01(t / 0.3f), ease = 1f - Mathf.Pow(1f - k, 3f);
+        float cy = Screen.height * 0.3f;
+        var panel = new Rect(Screen.width / 2f - 300f, cy - 90f, 600f, ItemRect(items.Length - 1).yMax - cy + 130f);
+        Rect(panel, new Color(0.02f, 0.05f, 0.08f, 0.75f * k));
+        Brackets(panel, new Color(accent.r, accent.g, accent.b, k), 34f, 3f);
+        Rect(new Rect(panel.x, panel.y, panel.width * ease, 3f), new Color(accent.r, accent.g, accent.b, 0.9f * k));   // header line sweeps in
+
+        var m = GUI.matrix;
+        GUIUtility.ScaleAroundPivot(Vector2.one * Mathf.Lerp(1.8f, 1f, ease), new Vector2(Screen.width / 2f, cy));
+        Text(new Rect(0, cy - 50, Screen.width, 100), title, 92, new Color(accent.r, accent.g, accent.b, k), TextAnchor.MiddleCenter, 3);
+        GUI.matrix = m;
+        Text(new Rect(0, cy + 44, Screen.width, 30), sub, 24, new Color(1f, 1f, 1f, 0.7f * k), TextAnchor.UpperCenter);
+
+        for (int i = 0; i < items.Length; i++)
+        {
+            var r = ItemRect(i);
+            float a = Mathf.Clamp01((t - 0.15f - i * 0.06f) / 0.2f);   // items drop in one after another
+            if (a <= 0f) continue;
+            bool on = i == sel;
+            Rect(r, on ? new Color(accent.r, accent.g, accent.b, 0.22f * a) : new Color(1f, 1f, 1f, 0.04f * a));
+            if (on)
+            {
+                Rect(new Rect(r.x, r.y, 6f, r.height), new Color(accent.r, accent.g, accent.b, a));
+                Brackets(r, new Color(accent.r, accent.g, accent.b, a), 12f, 2f);
+            }
+            Text(r, items[i], on ? 34 : 30, on ? new Color(1f, 1f, 1f, a) : new Color(1f, 1f, 1f, 0.55f * a));
+        }
+        Text(new Rect(0, panel.yMax + 12f, Screen.width, 26), "W / S  SELECT     ENTER  CONFIRM", 18, new Color(1f, 1f, 1f, 0.45f * k), TextAnchor.UpperCenter);
     }
 
     void DrawPlayer(float now)
@@ -109,24 +303,68 @@ public class Hud : MonoBehaviour
             GUI.color = Color.white;
         }
 
+        // cockpit panel: armor (HP) on top, energy (Focus) under it, cooldown gauges at the bottom
         Vector2 o = Shake(hp, now, 7f);
-        float x = 32 + o.x, y = Screen.height - 96 + o.y, w = 380;
-        Text(new Rect(x, y - 34, 200, 34), "HP", 30, Color.white, TextAnchor.LowerLeft);
-        Text(new Rect(x + 44, y - 30, 200, 30), $"{player.Hp} / {player.maxHp}", 22, new Color(1f, 1f, 1f, 0.75f), TextAnchor.LowerLeft);
-        Color low = Color.Lerp(new Color(0.85f, 0.05f, 0.08f), new Color(1f, 0.35f, 0.3f), 0.5f + 0.5f * Mathf.Sin(now * 8f));
-        DrawBar(new Rect(x, y, w, 22), hp, r < 0.3f ? low : new Color(0.78f, 0.06f, 0.1f), now);
+        var panel = PanelRect(); panel.position += o;
+        Rect(panel, new Color(0.02f, 0.05f, 0.08f, 0.55f));
+        Brackets(panel, r < 0.3f ? Alert : Cyan, 18f, 2f);
+        float x = panel.x + 16, y = panel.y + 10, w = panel.width - 32;
+
+        Color armor = r < 0.3f ? Color.Lerp(Alert, new Color(1f, 0.5f, 0.4f), 0.5f + 0.5f * Mathf.Sin(now * 8f)) : r < 0.5f ? Amber : Cyan;
+        Text(new Rect(x, y, 200, 26), "ARMOR", 24, armor, TextAnchor.UpperLeft);
+        Text(new Rect(x, y, w, 26), $"{player.Hp} / {player.maxHp}", 22, new Color(1f, 1f, 1f, 0.8f), TextAnchor.UpperRight);
+        var bar = new Rect(x, y + 30, w, 18);
+        DrawBar(bar, hp, armor, now);
+        for (int i = 1; i < 10; i++) Rect(new Rect(bar.x + bar.width * i / 10f - 1f, bar.y, 2f, bar.height), new Color(0f, 0f, 0f, 0.55f));   // armor plates
 
         if (focus)
         {
             float m = focus.Mana / Mathf.Max(1f, focus.maxMana);
             bool full = m >= 0.999f;
-            Color c = new Color(0.45f, 0.35f, 1f);
-            if (full) c = Color.Lerp(c, new Color(0.8f, 0.75f, 1f), 0.5f + 0.5f * Mathf.Sin(now * 5f));
-            Rect fr = new Rect(x, y + 30, w * 0.7f, 9);
+            Color c = full ? Color.Lerp(Amber, Color.white, 0.5f + 0.5f * Mathf.Sin(now * 5f)) : Amber;
+            var fr = new Rect(x + 70, y + 58, w - 70, 8);
+            Text(new Rect(x, y + 50, 70, 24), "ENERGY", 18, c, TextAnchor.MiddleLeft);
             Rect(new Rect(fr.x - 2, fr.y - 2, fr.width + 4, fr.height + 4), new Color(0f, 0f, 0f, 0.7f));
             Rect(new Rect(fr.x, fr.y, fr.width * m, fr.height), c);
-            Text(new Rect(fr.xMax + 8, fr.y - 8, 200, 24), full ? "FOCUS READY  [Q]" : "FOCUS", 18, full ? c : new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft);
+            if (full) Text(new Rect(fr.x, fr.y - 26, fr.width, 22), "FOCUS READY  [Q]", 18, c, TextAnchor.LowerRight);
         }
+    }
+
+    static Rect PanelRect() => new Rect(24f, Screen.height - 160f, 440f, 136f);
+
+    // DASH / HEAVY / PARRY: fill = recharge, bright with READY when usable
+    void DrawCooldowns()
+    {
+        var p = PanelRect();
+        float cw = (p.width - 32f - 16f) / 3f, y = p.y + 92f;
+        DrawGauge(new Rect(p.x + 16f, y, cw, 30f), "DASH", player.DodgeReady);
+        DrawGauge(new Rect(p.x + 24f + cw, y, cw, 30f), "HEAVY", player.HeavyReady);
+        DrawGauge(new Rect(p.x + 32f + cw * 2f, y, cw, 30f), "PARRY", player.ParryReady);
+    }
+
+    static void DrawGauge(Rect r, string label, float v)
+    {
+        bool ready = v >= 0.999f;
+        Rect(r, new Color(0f, 0f, 0f, 0.6f));
+        Rect(new Rect(r.x, r.yMax - 4f, r.width * v, 4f), ready ? Cyan : new Color(Cyan.r, Cyan.g, Cyan.b, 0.45f));
+        if (ready) Brackets(r, Cyan, 6f, 1.5f);
+        Text(new Rect(r.x, r.y, r.width, r.height - 4f), label, 18, ready ? Color.white : new Color(1f, 1f, 1f, 0.35f));
+    }
+
+    // right side: hit count that pops on each hit and a bar that drains until the chain drops
+    static void DrawCombo()
+    {
+        int n = Juice.Combo;
+        if (n < 2) return;
+        float a = Mathf.Clamp01(Juice.ComboLeft01 * 4f);   // fades in the last quarter of the window
+        float heat = Mathf.Clamp01(n / 25f);
+        Color c = Color.Lerp(Cyan, Alert, heat);
+        var r = new Rect(Screen.width - 300f, Screen.height * 0.3f, 260f, 110f);
+        Rect(r, new Color(0.02f, 0.05f, 0.08f, 0.45f * a));
+        Brackets(r, new Color(c.r, c.g, c.b, a), 14f, 2f);
+        Text(new Rect(r.x + 14f, r.y + 8f, r.width, 24f), "COMBO", 20, new Color(c.r, c.g, c.b, a), TextAnchor.UpperLeft);
+        Text(new Rect(r.x, r.y + 18f, r.width - 16f, 70f), n.ToString(), Mathf.RoundToInt(64 * (1f + 0.3f * Juice.ComboPop)), new Color(1f, 1f, 1f, a), TextAnchor.MiddleRight, 3);
+        Rect(new Rect(r.x + 14f, r.yMax - 14f, (r.width - 28f) * Juice.ComboLeft01, 4f), new Color(c.r, c.g, c.b, a));
     }
 
     void DrawBoss(float now)
@@ -197,21 +435,16 @@ public class Hud : MonoBehaviour
         Text(new Rect(0, cy + 42, Screen.width, 34), bannerSub, 26, new Color(1f, 1f, 1f, 0.75f * a), TextAnchor.UpperCenter);
     }
 
-    void DrawGameOver(float t)
-    {
-        Rect(new Rect(0, 0, Screen.width, Screen.height), new Color(0.05f, 0f, 0f, Mathf.Clamp01(t / 1.2f) * 0.75f));
-        float k = Mathf.Clamp01((t - 0.4f) / 0.3f);
-        if (k <= 0f) return;
-        float cy = Screen.height * 0.42f;
-        var m = GUI.matrix;
-        GUIUtility.ScaleAroundPivot(Vector2.one * Mathf.Lerp(1.8f, 1f, 1f - Mathf.Pow(1f - k, 3f)), new Vector2(Screen.width / 2f, cy));
-        Text(new Rect(0, cy - 60, Screen.width, 120), "GAME OVER", 120, new Color(0.9f, 0.08f, 0.08f, k), TextAnchor.MiddleCenter, 4);
-        GUI.matrix = m;
-        if (t > 1.2f && Mathf.PingPong(Time.unscaledTime, 1f) > 0.3f)
-            Text(new Rect(0, cy + 70, Screen.width, 40), "PRESS  R  /  A  TO  RETRY", 30, Color.white, TextAnchor.UpperCenter);
-    }
-
     // ---------------- drawing helpers ----------------
+
+    // HUD corner brackets: an L of length len in each corner of r
+    static void Brackets(Rect r, Color c, float len, float t)
+    {
+        Rect(new Rect(r.x, r.y, len, t), c); Rect(new Rect(r.x, r.y, t, len), c);
+        Rect(new Rect(r.xMax - len, r.y, len, t), c); Rect(new Rect(r.xMax - t, r.y, t, len), c);
+        Rect(new Rect(r.x, r.yMax - t, len, t), c); Rect(new Rect(r.x, r.yMax - len, t, len), c);
+        Rect(new Rect(r.xMax - len, r.yMax - t, len, t), c); Rect(new Rect(r.xMax - t, r.yMax - len, t, len), c);
+    }
 
     static Vector2 Shake(Bar b, float now, float px)
     {
