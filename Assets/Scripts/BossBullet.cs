@@ -19,7 +19,7 @@ public class BossBullet : MonoBehaviour
         go.name = "BossBullet";
         go.transform.position = pos;
         go.transform.localScale = Vector3.one * 0.3f;
-        if (!mat) { mat = new Material(Shader.Find("Universal Render Pipeline/Unlit")); mat.SetColor("_BaseColor", new Color(3f, 2f, 0.8f)); }
+        if (!mat) mat = Resources.Load<Material>("Fx/BossBullet");   // an asset, not Shader.Find: a build strips shaders no asset uses
         var r = go.GetComponent<Renderer>();
         r.sharedMaterial = mat;
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;

@@ -4,7 +4,7 @@ using UnityEngine;
 /// Game feel for fast blade combat: hitstop, slow-mo, camera shake and FOV kick, screen flash,
 /// slash arcs, sparks, floating text and a combo counter. Everything is a static call: Juice.Impact(...).
 /// Owns Time.timeScale only for hitstop/slow-mo, and never while Arcane Focus is active (Focus owns it then).
-/// Sound lives in Sfx. shortcut: built in code with Shader.Find; a build needs the shaders in Always Included Shaders.
+/// Sound lives in Sfx. Particle shader comes from Resources/Fx/Particle.mat, so builds include it.
 public class Juice : MonoBehaviour
 {
     static Juice instance;
@@ -373,9 +373,7 @@ public class Juice : MonoBehaviour
     // URP particle shader set up as transparent (alpha or additive). tint may be HDR so bloom picks it up.
     static Material ParticleMaterial(Texture2D tex, bool additive, Color tint)
     {
-        var sh = Shader.Find("Universal Render Pipeline/Particles/Unlit");
-        if (!sh) return new Material(Shader.Find("Sprites/Default")) { mainTexture = tex, color = tint };
-        var m = new Material(sh);
+        var m = new Material(Resources.Load<Material>("Fx/Particle"));   // an asset, not Shader.Find: a build strips shaders no asset uses
         m.SetTexture("_BaseMap", tex);
         m.SetColor("_BaseColor", tint);
         m.SetFloat("_Surface", 1f);
