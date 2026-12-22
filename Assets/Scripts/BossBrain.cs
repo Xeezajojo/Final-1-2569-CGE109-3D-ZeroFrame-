@@ -125,7 +125,7 @@ public class BossBrain : MonoBehaviour
     float shotTimer;     // time to the next Gatling bullet
     float strafeSide;    // +1 slides right, -1 left
     Vector3 dashVel;
-    Animator anim;       // optional: states Idle, Walk, Shoot
+    Animator anim;       // optional: states as named in Animate()
     string animCur;
     Vector3 lastPos;
     GatlingSpin gatling;
@@ -307,7 +307,7 @@ public class BossBrain : MonoBehaviour
     }
 
     // Mech clips. It never walks: every move is a thruster dash, picked by where it moves relative to where it faces
-    // (DashF/DashB/DashL/DashR). Windup cocks the pile bunker, Strike punches; GunCharge during the Gatling spin-up, then Shoot.
+    // (DashF/DashB/DashL/DashR). Windup cocks the pile bunker, Strike punches; GunCharge raises the gun and holds it through the stream, then Reload.
     void Animate()
     {
         Vector3 moved = Vector3.ProjectOnPlane(transform.position - lastPos, Vector3.up);
@@ -317,6 +317,7 @@ public class BossBrain : MonoBehaviour
         // GunCharge does not loop: it ends raised and aimed and holds that pose through the whole stream
         // (the looping Shoot clip shook the gun). GatlingSpin adds a small recoil kick per round instead.
         if (Current == State.Shoot) clip = "GunCharge";
+        else if (Current == State.Reload) clip = "Reload";   // 3 s, made for the default reloadTime
         else if (Current == State.Windup) clip = "Windup";
         else if (Current == State.Strike) clip = "Strike";
         else if (moved.magnitude / Time.deltaTime <= 0.5f) clip = "Idle";
@@ -378,16 +379,19 @@ public class BossBrain : MonoBehaviour
         if (!Strike()) timer = strikeRecover;   // parried: Strike() already set the reel time
     }
 
-    // one Gatling round from the barrels' tip along the gun's facing (it lags the player), pitched to the player's chest height
+    // one Gatling round from the barrels' tip to the point dead ahead of the boss (its facing lags the player), at the player's range and
+    // chest height. The gun hangs at its side, so a shot parallel to the facing would pass beside a player it is looking straight at.
     void Fire()
     {
         float s = transform.localScale.y;
         Vector3 origin = gatling && gatling.HasMuzzle ? gatling.Muzzle
                        : transform.position + Vector3.up * 1.4f * s + visual.forward * 0.8f * s;
         if (gatling) gatling.Kick();
-        Vector3 to = player.position + Vector3.up - origin;
-        float flat = Vector3.ProjectOnPlane(to, Vector3.up).magnitude;
-        Vector3 aim = (visual.forward * flat + Vector3.up * to.y).normalized;
+        float flat = Vector3.ProjectOnPlane(player.position - transform.position, Vector3.up).magnitude;
+        float reach = Vector3.Dot(origin - transform.position, visual.forward);
+        Vector3 at = transform.position + visual.forward * Mathf.Max(flat, reach + 2f);   // never behind the muzzle
+        at.y = player.position.y + 1f;
+        Vector3 aim = (at - origin).normalized;
         aim = Quaternion.Euler(Random.Range(-gatlingJitter, gatlingJitter), Random.Range(-gatlingJitter, gatlingJitter), 0f) * aim;
         BossBullet.Fire(origin, aim * bulletSpeed, bulletKnock);
         Sfx.Play("gatling_shot", origin, 0.6f, 1f, 0.08f);

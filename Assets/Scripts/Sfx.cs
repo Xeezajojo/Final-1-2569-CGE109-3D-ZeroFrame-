@@ -20,7 +20,6 @@ public class Sfx : MonoBehaviour
     static readonly Dictionary<string, AudioClip> clips = new();
     static AudioMixerGroup sfxGroup, uiGroup;
     AudioSource[] voices;
-    int next;
 
     /// pitchJitter: random +-fraction so repeats do not sound like a machine gun.
     public static void Play(string name, Vector3 at, float volume = 1f, float pitch = 1f, float pitchJitter = 0.06f)
@@ -42,8 +41,8 @@ public class Sfx : MonoBehaviour
         }
         if (!clip) return;
         if (!instance) instance = new GameObject("Sfx").AddComponent<Sfx>();
-        // round-robin: each voice has its own object, so moving it only moves the sound it is about to play
-        var v = instance.voices[instance.next = (instance.next + 1) % Voices];
+        // each voice has its own object, so moving it only moves the sound it is about to play
+        var v = instance.FreeVoice();
         v.transform.position = at;
         v.spatialBlend = blend;
         v.outputAudioMixerGroup = ui ? uiGroup : sfxGroup;
@@ -54,8 +53,22 @@ public class Sfx : MonoBehaviour
         v.Play();
     }
 
+    // A silent voice, or (all busy) the one closest to its end: rapid fire must not cut longer sounds short.
+    AudioSource FreeVoice()
+    {
+        AudioSource best = null; float bestLeft = float.MaxValue;
+        foreach (var v in voices)
+        {
+            if (!v.isPlaying) return v;
+            float left = (v.clip.length - v.time) / Mathf.Max(0.01f, v.pitch);
+            if (left < bestLeft) { best = v; bestLeft = left; }
+        }
+        return best;
+    }
+
     void Awake()
     {
+        DontDestroyOnLoad(gameObject);   // sounds ring out across scene changes (menu confirm, restart)
         var mixer = Resources.Load<AudioMixer>("Audio/MainMixer");
         if (mixer)
         {

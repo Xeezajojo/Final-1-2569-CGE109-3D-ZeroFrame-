@@ -15,7 +15,7 @@ public class ArcaneFocus : MonoBehaviour
     public float manaCost = 10f;
     [Tooltip("Mana per real second while Focus is held, so it runs out even without cutting.")] public float manaDrain = 15f;
     [Tooltip("Mana per second outside Focus. 0 = only hits fill it.")] public float manaRegen = 0f;
-    [Tooltip("Mana per enemy hit by a normal attack (heavy and finisher give double). Focus opens only when the bar is full.")] public float manaPerHit = 4f;
+    [Tooltip("Mana per enemy hit by a normal attack (heavy and finisher give double). Focus opens only when the bar is full.")] public float manaPerHit = 10f;
 
     [Header("Cut")]
     [Tooltip("How close (screen pixels) the line must pass to an enemy's body to cut it.")] public float cutTolerance = 45f;
@@ -313,8 +313,7 @@ public class ArcaneFocus : MonoBehaviour
         if (Time.unscaledTime < flashUntil) Line(lastA, lastB, new Color(0.9f, 0.05f, 0.05f), 5f);
         Vector2 g = new Vector2(cursor.x, Screen.height - cursor.y);
         GUI.DrawTexture(new Rect(g.x - 4, g.y - 4, 8, 8), Texture2D.whiteTexture);
-        Hud.Text(new Rect(0, 24, Screen.width, 50), "ARCANE FOCUS", 40, new Color(1f, 0.25f, 0.2f));
-        Hud.Text(new Rect(0, 66, Screen.width, 30), "DRAG & RELEASE TO CUT", 22, new Color(1f, 1f, 1f, 0.8f));
+        Hud.Text(new Rect(0, Screen.height - 90f, Screen.width, 30), "DRAG & RELEASE TO CUT", 22, new Color(1f, 1f, 1f, 0.8f));
     }
 
     static void Line(Vector2 a, Vector2 b, Color col, float w)

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-/// Game HUD (IMGUI, like the rest of the game's overlays): cockpit panel (armor, energy, cooldowns), combo,
+/// Game HUD (IMGUI, like the rest of the game's overlays): armor and energy bars, combo,
 /// boss bar, enemy bars over heads, wave banners, and the menu screens (title, pause, victory, defeat) in one style.
 /// Bars juice: a white "damage trail" that holds then drains, shake + flash on loss, low-HP pulse.
 /// Created by PlayerMovement if the scene has none. Font: Resources/Fonts/BebasNeue-Regular (OFL, Latin only:
@@ -80,7 +80,7 @@ public class Hud : MonoBehaviour
             var w = spawner.Waves;
             if (w.AllClear && !lastClear) Banner("ALL CLEAR", "THE ARENA IS YOURS", new Color(1f, 0.82f, 0.3f));
             else if (!w.AllClear && w.Wave != lastWave)
-                Banner(w.IsBoss ? "BOSS WAVE" : $"WAVE {w.Wave}", $"{w.Wave} / {w.Total}", w.IsBoss ? new Color(1f, 0.2f, 0.15f) : Color.white);
+                Banner(w.IsBoss ? "BOSS WAVE" : $"WAVE {w.Wave}", "", w.IsBoss ? new Color(1f, 0.2f, 0.15f) : Color.white);
             lastWave = w.Wave; lastClear = w.AllClear;
             // the boss's wreck must be cut or blown apart first: the victory screen freezes time
             if (w.AllClear && clearAt < 0f && !FindAnyObjectByType<MechWreck>()) clearAt = now;
@@ -235,8 +235,7 @@ public class Hud : MonoBehaviour
     {
         if (Event.current.type != EventType.Repaint) return;
         float now = Time.unscaledTime;
-        DrawFrame();
-        if (player) { DrawPlayer(now); DrawCooldowns(); }
+        if (player) DrawPlayer(now);
         DrawCombo();
         if (boss && boss.Cycle != null && !boss.Cycle.Dead) DrawBoss(now);
         DrawEnemies(now);
@@ -245,13 +244,6 @@ public class Hud : MonoBehaviour
         if (mode == Mode.Pause) DrawMenu(now - modeAt, "PAUSED", "SYSTEMS ON STANDBY", Cyan, 0.6f, Items, sel);
         if (mode == Mode.Victory) DrawMenu(now - modeAt, "MISSION COMPLETE", "ALL HOSTILES DESTROYED", Amber, 0.6f, Items, sel);
         if (mode == Mode.Defeat) DrawMenu(now - modeAt, "SYSTEM FAILURE", "ARMOR DEPLETED  -  PRESS  R  TO RETRY", Alert, 0.75f, Items, sel);
-    }
-
-    // cockpit glass: thin brackets in the screen corners
-    static void DrawFrame()
-    {
-        const float m = 14f;
-        Brackets(new Rect(m, m, Screen.width - m * 2, Screen.height - m * 2), new Color(Cyan.r, Cyan.g, Cyan.b, 0.25f), 46f, 2f);
     }
 
     // one style for every menu (MainMenu uses it too): dark glass, bracketed panel, big title slamming in, a list of items
@@ -303,53 +295,26 @@ public class Hud : MonoBehaviour
             GUI.color = Color.white;
         }
 
-        // cockpit panel: armor (HP) on top, energy (Focus) under it, cooldown gauges at the bottom
+        // bare bars in the corner: armor (HP), energy (Focus) under it
         Vector2 o = Shake(hp, now, 7f);
-        var panel = PanelRect(); panel.position += o;
-        Rect(panel, new Color(0.02f, 0.05f, 0.08f, 0.55f));
-        Brackets(panel, r < 0.3f ? Alert : Cyan, 18f, 2f);
-        float x = panel.x + 16, y = panel.y + 10, w = panel.width - 32;
-
+        var bar = HpRect(); bar.position += o;
         Color armor = r < 0.3f ? Color.Lerp(Alert, new Color(1f, 0.5f, 0.4f), 0.5f + 0.5f * Mathf.Sin(now * 8f)) : r < 0.5f ? Amber : Cyan;
-        Text(new Rect(x, y, 200, 26), "ARMOR", 24, armor, TextAnchor.UpperLeft);
-        Text(new Rect(x, y, w, 26), $"{player.Hp} / {player.maxHp}", 22, new Color(1f, 1f, 1f, 0.8f), TextAnchor.UpperRight);
-        var bar = new Rect(x, y + 30, w, 18);
-        DrawBar(bar, hp, armor, now);
-        for (int i = 1; i < 10; i++) Rect(new Rect(bar.x + bar.width * i / 10f - 1f, bar.y, 2f, bar.height), new Color(0f, 0f, 0f, 0.55f));   // armor plates
+        Text(new Rect(bar.x, bar.y - 32f, bar.width, 28f), player.Hp.ToString(), 28, Color.white, TextAnchor.LowerLeft);
+        DrawBar(bar, hp, armor, now, 1f);
 
         if (focus)
         {
             float m = focus.Mana / Mathf.Max(1f, focus.maxMana);
             bool full = m >= 0.999f;
             Color c = full ? Color.Lerp(Amber, Color.white, 0.5f + 0.5f * Mathf.Sin(now * 5f)) : Amber;
-            var fr = new Rect(x + 70, y + 58, w - 70, 8);
-            Text(new Rect(x, y + 50, 70, 24), "ENERGY", 18, c, TextAnchor.MiddleLeft);
-            Rect(new Rect(fr.x - 2, fr.y - 2, fr.width + 4, fr.height + 4), new Color(0f, 0f, 0f, 0.7f));
+            var fr = new Rect(bar.x, bar.yMax + 6f, bar.width, 5f);
+            Rect(new Rect(fr.x - 1, fr.y - 1, fr.width + 2, fr.height + 2), new Color(0f, 0f, 0f, 0.6f));
             Rect(new Rect(fr.x, fr.y, fr.width * m, fr.height), c);
-            if (full) Text(new Rect(fr.x, fr.y - 26, fr.width, 22), "FOCUS READY  [Q]", 18, c, TextAnchor.LowerRight);
+            if (full) Text(new Rect(fr.xMax + 12f, fr.y - 16f, 120f, 24f), "[Q] FOCUS", 20, c, TextAnchor.MiddleLeft);
         }
     }
 
-    static Rect PanelRect() => new Rect(24f, Screen.height - 160f, 440f, 136f);
-
-    // DASH / HEAVY / PARRY: fill = recharge, bright with READY when usable
-    void DrawCooldowns()
-    {
-        var p = PanelRect();
-        float cw = (p.width - 32f - 16f) / 3f, y = p.y + 92f;
-        DrawGauge(new Rect(p.x + 16f, y, cw, 30f), "DASH", player.DodgeReady);
-        DrawGauge(new Rect(p.x + 24f + cw, y, cw, 30f), "HEAVY", player.HeavyReady);
-        DrawGauge(new Rect(p.x + 32f + cw * 2f, y, cw, 30f), "PARRY", player.ParryReady);
-    }
-
-    static void DrawGauge(Rect r, string label, float v)
-    {
-        bool ready = v >= 0.999f;
-        Rect(r, new Color(0f, 0f, 0f, 0.6f));
-        Rect(new Rect(r.x, r.yMax - 4f, r.width * v, 4f), ready ? Cyan : new Color(Cyan.r, Cyan.g, Cyan.b, 0.45f));
-        if (ready) Brackets(r, Cyan, 6f, 1.5f);
-        Text(new Rect(r.x, r.y, r.width, r.height - 4f), label, 18, ready ? Color.white : new Color(1f, 1f, 1f, 0.35f));
-    }
+    static Rect HpRect() => new Rect(32f, Screen.height - 54f, 300f, 12f);
 
     // right side: hit count that pops on each hit and a bar that drains until the chain drops
     static void DrawCombo()
@@ -359,12 +324,11 @@ public class Hud : MonoBehaviour
         float a = Mathf.Clamp01(Juice.ComboLeft01 * 4f);   // fades in the last quarter of the window
         float heat = Mathf.Clamp01(n / 25f);
         Color c = Color.Lerp(Cyan, Alert, heat);
-        var r = new Rect(Screen.width - 300f, Screen.height * 0.3f, 260f, 110f);
-        Rect(r, new Color(0.02f, 0.05f, 0.08f, 0.45f * a));
-        Brackets(r, new Color(c.r, c.g, c.b, a), 14f, 2f);
-        Text(new Rect(r.x + 14f, r.y + 8f, r.width, 24f), "COMBO", 20, new Color(c.r, c.g, c.b, a), TextAnchor.UpperLeft);
-        Text(new Rect(r.x, r.y + 18f, r.width - 16f, 70f), n.ToString(), Mathf.RoundToInt(64 * (1f + 0.3f * Juice.ComboPop)), new Color(1f, 1f, 1f, a), TextAnchor.MiddleRight, 3);
-        Rect(new Rect(r.x + 14f, r.yMax - 14f, (r.width - 28f) * Juice.ComboLeft01, 4f), new Color(c.r, c.g, c.b, a));
+        var r = new Rect(Screen.width - 212f, Screen.height * 0.3f, 180f, 90f);
+        Text(new Rect(r.x, r.y, r.width, 64f), n.ToString(), Mathf.RoundToInt(56 * (1f + 0.3f * Juice.ComboPop)), new Color(c.r, c.g, c.b, a), TextAnchor.MiddleRight, 3);
+        Text(new Rect(r.x, r.y + 60f, r.width, 20f), "HITS", 18, new Color(1f, 1f, 1f, 0.7f * a), TextAnchor.MiddleRight);
+        float left = 80f * Juice.ComboLeft01;
+        Rect(new Rect(r.xMax - left, r.yMax - 4f, left, 2f), new Color(c.r, c.g, c.b, a));
     }
 
     void DrawBoss(float now)
@@ -372,23 +336,18 @@ public class Hud : MonoBehaviour
         float k = Mathf.Clamp01((now - bossShownAt) / 0.6f);
         float ease = 1f - Mathf.Pow(1f - k, 3f);   // slides down from above the screen
         Vector2 o = Shake(bossBar, now, 5f);
-        float w = Mathf.Min(680f, Screen.width - 80f), x = (Screen.width - w) / 2f + o.x, y = Mathf.Lerp(-80f, 52f, ease) + o.y;
+        float w = Mathf.Min(560f, Screen.width - 80f), x = (Screen.width - w) / 2f + o.x, y = Mathf.Lerp(-80f, 50f, ease) + o.y;
         var c = boss.Cycle;
 
-        Text(new Rect(x, y - 38, w, 36), bossTitle, 34, new Color(1f, 0.9f, 0.85f), TextAnchor.LowerLeft);
-        Text(new Rect(x, y - 34, w, 30), $"PHASE {boss.Phase}", 22, boss.Phase == 2 ? new Color(1f, 0.55f, 0.2f) : new Color(1f, 1f, 1f, 0.7f), TextAnchor.LowerRight);
-        DrawBar(new Rect(x, y, w, 18), bossBar, new Color(0.6f, 0.03f, 0.06f), now);
+        Text(new Rect(x, y - 32, w, 28), bossTitle, 24, new Color(1f, 0.9f, 0.85f), TextAnchor.LowerCenter);
+        DrawBar(new Rect(x, y, w, 12), bossBar, new Color(0.75f, 0.05f, 0.08f), now, 1f);
+        for (int i = 1; i < c.downsToKill; i++) Rect(new Rect(x + w * i / c.downsToKill - 1f, y, 2f, 12f), new Color(0f, 0f, 0f, 0.8f));   // one section per down
 
         // stagger meter: fills toward the next down; flashes while the boss is down
         float s = c.IsDown ? 1f : (float)c.Meter / c.damageToDown;
         Color sc = c.IsDown ? Color.Lerp(Color.white, new Color(1f, 0.6f, 0.2f), Mathf.PingPong(now * 6f, 1f)) : new Color(1f, 0.75f, 0.35f);
-        Rect(new Rect(x, y + 22, w, 6), new Color(0f, 0f, 0f, 0.7f));
-        Rect(new Rect(x, y + 22, w * s, 6), sc);
-        if (c.IsDown) Text(new Rect(x, y + 30, w, 30), c.IsFinalDown ? "BROKEN - FINISH IT" : "BROKEN", 24, sc, TextAnchor.UpperCenter);
-
-        // down pips: one diamond per down still needed
-        for (int i = 0; i < c.downsToKill; i++)
-            Diamond(new Vector2(x + w - 10 - i * 22, y + 44), 7f, i >= c.DownHits ? new Color(0.9f, 0.1f, 0.1f) : new Color(0.25f, 0.25f, 0.25f, 0.8f));
+        if (s > 0f) Rect(new Rect(x, y + 16, w * s, 3), sc);
+        if (c.IsFinalDown) Text(new Rect(x, y + 24, w, 28), "FINISH IT", 24, sc, TextAnchor.UpperCenter);
     }
 
     void DrawEnemies(float now)
@@ -404,10 +363,9 @@ public class Hud : MonoBehaviour
             if (p.z < 0f || p.z > 35f) continue;
             float w = Mathf.Lerp(90f, 50f, p.z / 35f);
             Vector2 o = Shake(b, now, 3f);
-            var r = new Rect(p.x - w / 2f + o.x, Screen.height - p.y + o.y, w, 7);
+            var r = new Rect(p.x - w / 2f + o.x, Screen.height - p.y + o.y, w, 5);
             Color fill = stunned ? Color.Lerp(Color.white, new Color(1f, 0.8f, 0.3f), Mathf.PingPong(now * 5f, 1f)) : new Color(0.85f, 0.08f, 0.1f);
             DrawBar(r, b, fill, now, 1f);
-            if (stunned) Text(new Rect(r.x - 40, r.y - 26, r.width + 80, 24), "STUNNED", 18, fill, TextAnchor.LowerCenter);
         }
     }
 
@@ -416,8 +374,8 @@ public class Hud : MonoBehaviour
         if (spawner && spawner.Waves != null && !spawner.Waves.AllClear)
         {
             var wv = spawner.Waves;
-            Text(new Rect(32, 22, 400, 34), wv.IsBoss ? "BOSS WAVE" : $"WAVE {wv.Wave} / {wv.Total}", 28, Color.white, TextAnchor.UpperLeft);
-            Text(new Rect(32, 52, 400, 26), $"ENEMIES  {spawner.AliveCount + wv.ToSpawn}", 20, new Color(1f, 1f, 1f, 0.65f), TextAnchor.UpperLeft);
+            Text(new Rect(32, 24, 400, 28), wv.IsBoss ? "BOSS" : $"WAVE {wv.Wave} / {wv.Total}", 24, Color.white, TextAnchor.UpperLeft);
+            if (!wv.IsBoss) Text(new Rect(32, 50, 400, 24), $"{spawner.AliveCount + wv.ToSpawn} LEFT", 18, new Color(1f, 1f, 1f, 0.65f), TextAnchor.UpperLeft);
         }
 
         float t = now - bannerAt;
@@ -468,15 +426,6 @@ public class Hud : MonoBehaviour
         var old = GUI.color; GUI.color = c;
         GUI.DrawTexture(r, Texture2D.whiteTexture);
         GUI.color = old;
-    }
-
-    static void Diamond(Vector2 c, float s, Color col)
-    {
-        var m = GUI.matrix;
-        GUIUtility.RotateAroundPivot(45f, c);
-        Rect(new Rect(c.x - s - 1.5f, c.y - s - 1.5f, s * 2 + 3, s * 2 + 3), new Color(0f, 0f, 0f, 0.8f));
-        Rect(new Rect(c.x - s, c.y - s, s * 2, s * 2), col);
-        GUI.matrix = m;
     }
 
     static GUIStyle Style(int size, TextAnchor a)

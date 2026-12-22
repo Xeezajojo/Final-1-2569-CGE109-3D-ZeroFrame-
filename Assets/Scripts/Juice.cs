@@ -164,6 +164,7 @@ public class Juice : MonoBehaviour
     public static void Popup(Vector3 pos, string text, Color color, int size = 22)
     {
         Ensure();
+        instance.popups.RemoveAll(p => p.text == text && (p.pos - pos).sqrMagnitude < 4f);   // a repeat replaces the old one instead of piling up
         instance.popups.Add(new PopupText { pos = pos + Random.insideUnitSphere * 0.3f, text = text, color = color, size = size });
     }
 
@@ -208,11 +209,18 @@ public class Juice : MonoBehaviour
     readonly Queue<GameObject> splats = new Queue<GameObject>();
     const int maxSplats = 150;   // oldest stains are removed past this
 
-    // A stain on whatever is below p (ground, wall top). Quad with a procedural blob texture.
+    // A stain on the ground or wall top below p. Quad with a procedural blob texture.
+    // Anything that moves (characters, ragdolls, cut pieces) is looked through: a stain left on it would hang in the air.
     void Splat(Vector3 p, float size)
     {
-        if (!Physics.Raycast(p + Vector3.up * 0.5f, Vector3.down, out RaycastHit hit, 6f, ~0, QueryTriggerInteraction.Ignore)) return;
-        if (hit.collider.GetComponentInParent<EnemyFollow>() || hit.collider.GetComponentInParent<PlayerMovement>()) return;
+        RaycastHit hit = default;
+        foreach (var h in Physics.RaycastAll(p + Vector3.up * 0.5f, Vector3.down, 6f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.collider && h.distance >= hit.distance) continue;
+            if (h.rigidbody || h.collider is CharacterController || h.collider.GetComponentInParent<EnemyFollow>() || h.collider.GetComponentInParent<PlayerMovement>()) continue;
+            hit = h;
+        }
+        if (!hit.collider) return;
         var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
         q.name = "BloodSplat";
         Destroy(q.GetComponent<Collider>());

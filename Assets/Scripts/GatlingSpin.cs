@@ -1,17 +1,17 @@
 using UnityEngine;
 
 /// Spins the mech boss's Gatling barrels: winds up through the spin-up (GunCharge), full speed while firing,
-/// winds down after. Set after the Animator each frame, around the barrel bundle's own long axis.
+/// winds down after. Added on top of the Animator's pose each frame, around the barrels' own axis.
 public class GatlingSpin : MonoBehaviour
 {
-    [Tooltip("Parts that turn with the barrels. The first is the barrel bundle: its long axis is the spin axis.")]
+    [Tooltip("Parts that turn with the barrels: the barrel bundle, its front ring, its rear ring. The spin axis runs through the two rings.")]
     public string[] parts = { "polySurface41", "polySurface42", "polySurface36" };
     [Tooltip("Degrees per second at full fire.")] public float maxSpeed = 1440f;
     [Tooltip("Seconds to stop after firing.")] public float spinDown = 1.2f;
 
     BossBrain brain;
     Transform[] spin;
-    Vector3[] pos0; Quaternion[] rot0;
+    Vector3[] pos0, posSet; Quaternion[] rot0, rotSet;   // the Animator's pose, and what this script last wrote over it
     Vector3 axis, pivot;   // in the barrels' parent space
     Vector3 half;          // pivot -> one end of the bundle, parent space
     float speed, angle, kick;
@@ -46,17 +46,27 @@ public class GatlingSpin : MonoBehaviour
         spin = new Transform[parts.Length];
         for (int i = 0; i < parts.Length; i++) foreach (var t in all) if (t.name == parts[i]) spin[i] = t;
         var mf = spin.Length > 0 && spin[0] ? spin[0].GetComponent<MeshFilter>() : null;
-        if (!brain || !mf || !mf.sharedMesh) { enabled = false; return; }
+        if (!brain || !mf || !mf.sharedMesh || spin.Length < 3 || !Center(spin[1], out Vector3 front) || !Center(spin[2], out Vector3 rear)) { enabled = false; return; }
 
-        // long axis and centre of the barrel bundle, taken into its parent's space
-        Bounds b = mf.sharedMesh.bounds; Vector3 e = b.size;
-        Vector3 local = e.x >= e.y && e.x >= e.z ? Vector3.right : e.y >= e.z ? Vector3.up : Vector3.forward;
-        Transform t0 = spin[0];
-        axis = (t0.localRotation * Vector3.Scale(t0.localScale, local)).normalized;
-        pivot = t0.localPosition + t0.localRotation * Vector3.Scale(t0.localScale, b.center);
-        half = t0.localRotation * Vector3.Scale(t0.localScale, Vector3.Scale(local, b.extents));
+        // the barrels sit slightly tilted in the mesh, so the axis goes ring to ring, not along the bounding box (the tip would wobble)
+        axis = (front - rear).normalized;
+        Center(spin[0], out Vector3 mid);
+        pivot = rear + Vector3.Project(mid - rear, axis);
+        Vector3 e = Vector3.Scale(spin[0].localScale, mf.sharedMesh.bounds.extents);
+        half = axis * Mathf.Max(Mathf.Abs(e.x), Mathf.Abs(e.y), Mathf.Abs(e.z));
         pos0 = new Vector3[spin.Length]; rot0 = new Quaternion[spin.Length];
-        for (int i = 0; i < spin.Length; i++) if (spin[i]) { pos0[i] = spin[i].localPosition; rot0[i] = spin[i].localRotation; }
+        posSet = new Vector3[spin.Length]; rotSet = new Quaternion[spin.Length];
+        for (int i = 0; i < spin.Length; i++) if (spin[i]) { pos0[i] = posSet[i] = spin[i].localPosition; rot0[i] = rotSet[i] = spin[i].localRotation; }
+    }
+
+    /// Centre of a part's mesh in its parent's space.
+    static bool Center(Transform t, out Vector3 c)
+    {
+        c = default;
+        var mf = t ? t.GetComponent<MeshFilter>() : null;
+        if (!mf || !mf.sharedMesh) return false;
+        c = t.localPosition + t.localRotation * Vector3.Scale(t.localScale, mf.sharedMesh.bounds.center);
+        return true;
     }
 
     void LateUpdate()
@@ -73,8 +83,10 @@ public class GatlingSpin : MonoBehaviour
         for (int i = 0; i < spin.Length; i++)
         {
             if (!spin[i]) continue;
-            spin[i].localRotation = q * rot0[i];
-            spin[i].localPosition = pivot + q * (pos0[i] - pivot) + back;
+            // the Animator wrote a new pose (the reload slides the barrels); unchanged = it was culled, so keep the last one
+            if (spin[i].localPosition != posSet[i] || spin[i].localRotation != rotSet[i]) { pos0[i] = spin[i].localPosition; rot0[i] = spin[i].localRotation; }
+            spin[i].localRotation = rotSet[i] = q * rot0[i];
+            spin[i].localPosition = posSet[i] = pivot + q * (pos0[i] - pivot) + back;
         }
     }
 }
