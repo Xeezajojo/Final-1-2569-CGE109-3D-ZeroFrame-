@@ -150,7 +150,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game::MainMenu
   gameTitle: ZERO FRAME
   subtitle: COMBAT FRAME ONLINE
-  gameScene: NewPlayer
+  gameScene: RealMapFrFrCoolShit
 --- !u!4 &987299254
 Transform:
   m_ObjectHideFlags: 0

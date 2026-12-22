@@ -9,6 +9,9 @@ EditorBuildSettings:
     path: Assets/Scenes/MainMenu.unity
     guid: 614fdfb5bd42a4747a06018afd697fc8
   - enabled: 1
+    path: Assets/Scenes/RealMapFrFrCoolShit.unity
+    guid: b76697a0b1056c748a9e0bcd5bf097ca
+  - enabled: 1
     path: Assets/Scenes/NewPlayer.unity
     guid: fc942b1efaf28ce4bab4d670f2ca86b5
   - enabled: 1

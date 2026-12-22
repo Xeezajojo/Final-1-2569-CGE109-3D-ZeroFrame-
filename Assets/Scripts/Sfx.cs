@@ -16,6 +16,10 @@ public class Sfx : MonoBehaviour
     const int Voices = 16;
     const float VolumeJitter = 0.1f;   // +-10%: with the pitch jitter, repeats never sound identical
 
+    const float MasterVolume = 0.3f;   // the whole game's loudness: 1 = clips at full level (painful)
+    // recorded far hotter than the rest and often stacked in one hit: played at half
+    static readonly HashSet<string> loud = new() { "hurt", "slam", "hit_heavy", "hit", "stagger", "death", "parry", "dash_air", "metal_hit", "land" };
+
     static Sfx instance;
     static readonly Dictionary<string, AudioClip> clips = new();
     static AudioMixerGroup sfxGroup, uiGroup;
@@ -48,7 +52,7 @@ public class Sfx : MonoBehaviour
         v.outputAudioMixerGroup = ui ? uiGroup : sfxGroup;
         v.ignoreListenerPause = ui;
         v.clip = clip;
-        v.volume = volume * (1f + Random.Range(-VolumeJitter, VolumeJitter));
+        v.volume = volume * MasterVolume * (loud.Contains(name) ? 0.5f : 1f) * (1f + Random.Range(-VolumeJitter, VolumeJitter));
         v.pitch = pitch * (1f + Random.Range(-pitchJitter, pitchJitter));
         v.Play();
     }
