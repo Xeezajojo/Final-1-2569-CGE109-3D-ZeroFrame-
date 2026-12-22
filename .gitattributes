@@ -5,7 +5,8 @@
 *.meta text eol=lf
 *.unity text eol=lf
 *.prefab text eol=lf
-*.asset text eol=lf
+# Terrain, lighting and navmesh .asset files are binary: never convert line endings (it corrupts them)
+*.asset -text
 *.mat text eol=lf
 *.controller text eol=lf
 *.anim text eol=lf
